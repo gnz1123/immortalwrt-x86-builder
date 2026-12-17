@@ -19,9 +19,9 @@ on:
         default: ''
         type: string
       rootfs_partsize:
-        description: 'RootFS 分区大小（单位 MB，建议 1024）'
+        description: 'RootFS 分区大小（单位 MB，建议 2048）'
         required: true
-        default: '1024'
+        default: '2048'
         type: string
       bridge_extra_nics:
         description: '将 eth2 及以上多余物理网口自动桥接进 LAN 口'
@@ -146,7 +146,7 @@ jobs:
           LAN_IP="${{ inputs.lan_ip || '192.168.10.1' }}"
           ROOT_PASS="${{ inputs.root_password || '' }}"
           BRIDGE_EXTRA="${{ inputs.bridge_extra_nics || 'false' }}"
-          ROOTFS_SIZE="${{ inputs.rootfs_partsize || '1024' }}"
+          ROOTFS_SIZE="${{ inputs.rootfs_partsize || '2048' }}"
 
           sed -i "s|__LAN_IP__|${LAN_IP}|g" files/etc/uci-defaults/99-custom-init
           sed -i "s|__BRIDGE_EXTRA_NICS__|${BRIDGE_EXTRA}|g" files/etc/uci-defaults/99-custom-init
@@ -187,7 +187,7 @@ jobs:
           fi
 
           ALL_PACKAGES="$DRIVERS $PKGS"
-          ROOTFS_SIZE="${{ inputs.rootfs_partsize || '1024' }}"
+          ROOTFS_SIZE="${{ inputs.rootfs_partsize || '2048' }}"
 
           echo "最终打包参数 ROOTFS_PARTSIZE=${ROOTFS_SIZE}"
           cd imagebuilder
@@ -226,7 +226,7 @@ jobs:
           BUILD_DATE: ${{ steps.version.outputs.build_date }}
           SHORT_SHA: ${{ steps.version.outputs.short_sha }}
           LAN_IP: ${{ inputs.lan_ip || '192.168.10.1' }}
-          ROOTFS_SIZE: ${{ inputs.rootfs_partsize || '1024' }}
+          ROOTFS_SIZE: ${{ inputs.rootfs_partsize || '2048' }}
         run: |
           # 拉取最新一次 Release 的 manifest.txt（兼容公开与私有仓库）
           LATEST_JSON=$(curl -fsSL \
@@ -297,7 +297,7 @@ jobs:
               "### 固件信息",
               f"- **基础版本**：ImmortalWrt `{os.environ['TARGET_VER']}`（官方 `apk` 源与官方内核）",
               f"- **构建指纹**：`{os.environ['BUILD_DATE']}` / Commit `{os.environ['SHORT_SHA']}`（机内可查看 `/etc/custom-build-info`）",
-              f"- **默认 LAN 口**：`eth0`（首次开机默认 IP: `{os.environ['LAN_IP']}`，保留配置升级不覆盖）",
+              f"- **默认 LAN 口**：`eth0`（首次开机默认 IP: `{os.environ['LAN_IP']}`，默认关闭 LAN DHCP 与 IPv6 分发，保留配置升级不覆盖）",
               f"- **RootFS 分区**：`{os.environ['ROOTFS_SIZE']} MB`",
               "- **日常插件更新**：SSH / ttyd 执行 `upgrade-plugins` 可安全预览并更新白名单插件",
               "",
