@@ -1,0 +1,89 @@
+#!/bin/sh
+# 白名单式 APK 插件安全更新工具（绝不触碰 kernel / kmod / libc 等底层系统组件）
+
+set -eu
+
+WHITELIST="
+  nikki
+  luci-app-nikki
+  luci-i18n-nikki-zh-cn
+  luci-app-passwall
+  luci-i18n-passwall-zh-cn
+  luci-app-passwall2
+  luci-i18n-passwall2-zh-cn
+  luci-app-homeproxy
+  luci-i18n-homeproxy-zh-cn
+  sing-box
+  xray-core
+  geoview
+  v2ray-geoip
+  v2ray-geosite
+  luci-theme-argon
+  luci-app-argon-config
+  luci-i18n-argon-config-zh-cn
+"
+
+AUTO_YES=0
+if [ "${1:-}" = "-y" ] || [ "${1:-}" = "--yes" ]; then
+  AUTO_YES=1
+fi
+
+echo "========================================"
+echo " ImmortalWrt 白名单插件安全更新"
+echo "========================================"
+if [ -f /etc/custom-build-info ]; then
+  echo "[当前固件指纹]"
+  sed 's/^/  /' /etc/custom-build-info
+  echo "----------------------------------------"
+fi
+
+echo "[1/3] 正在刷新官方与第三方 APK 软件源索引..."
+apk update
+
+# 筛选当前系统已安装的白名单软件包
+TARGETS=""
+for pkg in $WHITELIST; do
+  if apk info -e "$pkg" >/dev/null 2>&1; then
+    TARGETS="$TARGETS $pkg"
+  fi
+done
+
+if [ -z "$TARGETS" ]; then
+  echo "未检测到任何已安装的白名单插件，退出。"
+  exit 0
+fi
+
+echo "[2/3] 正在检查可升级版本（模拟预演，不修改系统）..."
+# shellcheck disable=SC2086
+PREVIEW=$(apk add -u --simulate $TARGETS 2>&1)
+
+if ! echo "$PREVIEW" | grep -qE "Upgrading |Installing |Replacing "; then
+  echo "所有白名单插件均已是最新版本，无需更新。"
+  echo "提示：OpenClash 本体随新版固件更新，其内核与规则可在 OpenClash 后台在线更新。"
+  exit 0
+fi
+
+echo ""
+echo "以下软件包将被更新："
+echo "$PREVIEW"
+echo ""
+
+if [ "$AUTO_YES" -eq 0 ]; then
+  printf "确认执行上述插件更新吗？[y/N]: "
+  read -r ANS
+  case "$ANS" in
+    y|Y|yes|YES) ;;
+    *)
+      echo "已取消更新。"
+      exit 0
+      ;;
+  esac
+fi
+
+echo "[3/3] 正在执行安全更新..."
+# shellcheck disable=SC2086
+apk add -u $TARGETS
+
+echo "----------------------------------------"
+echo "白名单插件更新完成！若更新了正在运行的代理插件，建议在后台重启该插件服务。"
+echo "提示：OpenClash 本体随新版固件更新，其内核与规则可在 OpenClash 后台在线更新。"
