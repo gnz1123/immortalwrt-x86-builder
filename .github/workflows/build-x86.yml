@@ -87,10 +87,10 @@ jobs:
           tar --zstd -xf "${IB_FILE}" -C imagebuilder --strip-components=1
           rm -f "${IB_FILE}"
 
-      - name: 注入并严格校验官方第三方 APK 源与公钥（Nikki / PassWall / OpenClash）
+      - name: 注入官方第三方 APK 源、公钥与离线内核（Nikki / PassWall / OpenClash / KuCat）
         run: |
           mkdir -p imagebuilder/keys imagebuilder/packages
-          mkdir -p files/etc/apk/keys files/etc/apk/repositories.d
+          mkdir -p files/etc/apk/keys files/etc/apk/repositories.d files/etc/openclash/core
 
           # 1. Nikki 官方 25.12 APK 源与公钥（严格校验）
           curl -fsSL --retry 3 --retry-delay 2 "https://nikkinikki.pages.dev/public-key.pem" -o imagebuilder/keys/nikki.pem
@@ -130,15 +130,43 @@ jobs:
             echo "$PW2_FEED"
           } > files/etc/apk/repositories.d/customfeeds.list
 
-          # 3. 从原作者 Release 拉取最新 OpenClash .apk 放入本地 packages 目录
+          # 3. 从原作者 Release 拉取最新 OpenClash .apk
           OC_URL=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/vernesong/OpenClash/releases/latest" \
             | jq -r '.assets[] | select(.name | test("luci-app-openclash.*\\.apk$")) | .browser_download_url' \
             | head -n 1)
           if [ -n "$OC_URL" ]; then
             echo "下载 OpenClash: $OC_URL"
             curl -fSL --retry 3 --retry-delay 2 "$OC_URL" -o "imagebuilder/packages/$(basename "$OC_URL")"
+
+            # 预置 MetaCubeX 官方 Mihomo 内核（amd64-compatible 兼顾老物理机与 PVE 默认 CPU）
+            MIHOMO_URL=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" \
+              | jq -r '.assets[] | select(.name | test("mihomo-linux-amd64-compatible-v.*\\.gz$")) | .browser_download_url' \
+              | head -n 1)
+            if [ -n "$MIHOMO_URL" ]; then
+              echo "预置 OpenClash Meta 内核: $MIHOMO_URL"
+              curl -fSL --retry 3 --retry-delay 2 "$MIHOMO_URL" | gzip -dc > files/etc/openclash/core/clash_meta
+              chmod +x files/etc/openclash/core/clash_meta
+            else
+              echo "::warning::未找到 Mihomo amd64-compatible 内核，将跳过预置"
+            fi
+
+            # 预置 MetaCubeX 官方 Geo 数据库（供 OpenClash 离线启动使用）
+            curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/country.mmdb" -o files/etc/openclash/Country.mmdb || true
+            curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat" -o files/etc/openclash/GeoIP.dat || true
+            curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat" -o files/etc/openclash/GeoSite.dat || true
           else
             echo "::warning::未找到 OpenClash .apk 资源，本次将跳过 OpenClash"
+          fi
+
+          # 4. 从原作者 Release 拉取最新 KuCat 主题 .apk
+          KUCAT_URL=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/sirpdboy/luci-theme-kucat/releases/latest" \
+            | jq -r '.assets[] | select(.name | test("luci-theme-kucat.*\\.apk$")) | .browser_download_url' \
+            | head -n 1)
+          if [ -n "$KUCAT_URL" ]; then
+            echo "下载 KuCat 主题: $KUCAT_URL"
+            curl -fSL --retry 3 --retry-delay 2 "$KUCAT_URL" -o "imagebuilder/packages/$(basename "$KUCAT_URL")"
+          else
+            echo "::warning::未找到 KuCat .apk 资源，本次将跳过 KuCat 主题"
           fi
 
       - name: 渲染首次开机脚本并写入构建指纹
@@ -176,9 +204,12 @@ jobs:
           DRIVERS=$(grep -vE '^\s*(#|$)' config/drivers.txt | tr '\n' ' ')
           PKGS=$(grep -vE '^\s*(#|$)' config/packages.txt | tr '\n' ' ')
 
-          # 若未下载到 OpenClash .apk 则从包列表移除防止中断
+          # 若未下载到 OpenClash 或 KuCat .apk 则从包列表移除防止中断
           if ! ls imagebuilder/packages/luci-app-openclash*.apk >/dev/null 2>&1; then
             PKGS=$(echo "$PKGS" | sed 's/luci-app-openclash//g')
+          fi
+          if ! ls imagebuilder/packages/luci-theme-kucat*.apk >/dev/null 2>&1; then
+            PKGS=$(echo "$PKGS" | sed 's/luci-theme-kucat//g')
           fi
 
           # 可选 Netdata
@@ -228,7 +259,6 @@ jobs:
           LAN_IP: ${{ inputs.lan_ip || '192.168.10.1' }}
           ROOTFS_SIZE: ${{ inputs.rootfs_partsize || '2048' }}
         run: |
-          # 拉取最新一次 Release 的 manifest.txt（兼容公开与私有仓库）
           LATEST_JSON=$(curl -fsSL \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
@@ -270,8 +300,9 @@ jobs:
               'kernel', 'dnsmasq-full', 'firewall4',
               'luci-app-homeproxy', 'nikki', 'luci-app-nikki',
               'luci-app-passwall', 'luci-app-passwall2', 'luci-app-openclash',
-              'sing-box', 'xray-core', 'luci-app-diskman',
-              'luci-app-qbittorrent', 'luci-app-aria2'
+              'sing-box', 'xray-core', 'chinadns-ng', 'haproxy',
+              'luci-theme-argon', 'luci-theme-kucat',
+              'luci-app-diskman', 'luci-app-qbittorrent', 'luci-app-aria2'
           ]
 
           updated, added, removed = [], [], []
@@ -299,6 +330,7 @@ jobs:
               f"- **构建指纹**：`{os.environ['BUILD_DATE']}` / Commit `{os.environ['SHORT_SHA']}`（机内可查看 `/etc/custom-build-info`）",
               f"- **默认 LAN 口**：`eth0`（首次开机默认 IP: `{os.environ['LAN_IP']}`，默认关闭 LAN DHCP 与 IPv6 分发，保留配置升级不覆盖）",
               f"- **RootFS 分区**：`{os.environ['ROOTFS_SIZE']} MB`",
+              "- **离线核心预置**：已内置 `xray-core`、`sing-box`、`mihomo`、`clash_meta`、`chinadns-ng` 及 Geo 规则库，开机免联网即可启用代理",
               "- **日常插件更新**：SSH / ttyd 执行 `upgrade-plugins` 可安全预览并更新白名单插件",
               "",
               "### 镜像选择指南",
