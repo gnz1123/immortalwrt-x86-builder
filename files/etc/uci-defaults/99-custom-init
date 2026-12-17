@@ -1,5 +1,10 @@
 #!/bin/sh
-# 仅在首次开机或恢复出厂设置后执行一次，成功后自动删除自身
+# 仅在全新安装或恢复出厂设置后执行一次；保留配置 sysupgrade 时通过标记文件自动跳过
+
+MARKER="/etc/custom-init.done"
+if [ -f "$MARKER" ]; then
+  exit 0
+fi
 
 LAN_IP="__LAN_IP__"
 ROOT_PASS_HASH="__ROOT_PASS_HASH__"
@@ -8,14 +13,12 @@ BRIDGE_EXTRA_NICS="__BRIDGE_EXTRA_NICS__"
 # ------------------------------------------------
 # 1. 网口规划：固定 eth0 为 LAN，智能适配 WAN / 多网口
 # ------------------------------------------------
-# 重建 br-lan 设备，强制将 eth0 放入 LAN 网桥
 uci -q delete network.@device[0]
 uci add network device >/dev/null
 uci set network.@device[-1].name='br-lan'
 uci set network.@device[-1].type='bridge'
 uci add_list network.@device[-1].ports='eth0'
 
-# 若开启多网口桥接，将 eth2 及以上所有物理网口加入 br-lan
 if [ "$BRIDGE_EXTRA_NICS" = "true" ]; then
   for nic_path in /sys/class/net/eth*; do
     [ -e "$nic_path" ] || continue
@@ -26,14 +29,12 @@ if [ "$BRIDGE_EXTRA_NICS" = "true" ]; then
   done
 fi
 
-# 配置 LAN IPv4 与原生 IPv6 前缀分配
 uci set network.lan.device='br-lan'
 uci set network.lan.proto='static'
 uci set network.lan.ipaddr="${LAN_IP:-192.168.10.1}"
 uci set network.lan.netmask='255.255.255.0'
 uci set network.lan.ip6assign='60'
 
-# 检测是否存在 eth1：存在则配置 WAN + WAN6，单网口则清理无效 WAN
 if [ -d /sys/class/net/eth1 ]; then
   uci set network.wan=interface
   uci set network.wan.device='eth1'
@@ -49,7 +50,6 @@ else
   uci -q delete network.wan6
 fi
 
-# 开启多核网卡中断均衡（Packet Steering）
 uci set network.globals.packet_steering='1'
 uci commit network
 
@@ -62,7 +62,6 @@ uci set dhcp.lan.ra_slaac='1'
 uci -q delete dhcp.lan.ra_flags
 uci add_list dhcp.lan.ra_flags='managed-config'
 uci add_list dhcp.lan.ra_flags='other-config'
-# 确保不屏蔽 AAAA 解析记录
 uci set dhcp.@dnsmasq[0].filter_aaaa='0'
 uci set dhcp.@dnsmasq[0].rebind_protection='1'
 uci commit dhcp
@@ -72,7 +71,6 @@ uci commit dhcp
 # ------------------------------------------------
 uci set firewall.@defaults[0].synflood_protect='1'
 uci set firewall.@defaults[0].fullcone='1'
-# 默认关闭软件流量分载，避免与翻墙插件 TPROXY/规则分流冲突
 uci set firewall.@defaults[0].flow_offloading='0'
 uci set firewall.@defaults[0].flow_offloading_hw='0'
 uci commit firewall
@@ -105,5 +103,8 @@ uci -q set openclash.config.enable='0' && uci -q commit openclash
 # 开启 irqbalance 与 qemu-ga（若存在）
 uci -q set irqbalance.irqbalance.enabled='1' && uci -q commit irqbalance
 [ -x /etc/init.d/qemu-ga ] && /etc/init.d/qemu-ga enable
+
+# 写入初始化完成标记（由 /lib/upgrade/keep.d/99-custom-init 负责在保留配置升级时持久化）
+date -u +"%Y-%m-%dT%H:%M:%SZ" > "$MARKER"
 
 exit 0
