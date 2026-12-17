@@ -45,7 +45,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: 检出仓库代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 安装构建依赖
         run: |
@@ -57,7 +57,7 @@ jobs:
         run: |
           INPUT_VER="${{ inputs.immortalwrt_version || 'auto' }}"
           if [ "$INPUT_VER" = "auto" ]; then
-            VER=$(curl -fsSL https://downloads.immortalwrt.org/releases/ \
+            VER=$(curl -fsSL --retry 3 --retry-delay 2 https://downloads.immortalwrt.org/releases/ \
               | grep -oE '25\.12\.[0-9]+' \
               | sort -uV \
               | tail -n 1)
@@ -71,6 +71,7 @@ jobs:
           echo "目标构建版本: $VER"
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: 下载并校验官方 ImageBuilder
         run: |
@@ -78,27 +79,35 @@ jobs:
           BASE_URL="https://downloads.immortalwrt.org/releases/${VER}/targets/x86/64"
           IB_FILE="immortalwrt-imagebuilder-${VER}-x86-64.Linux-x86_64.tar.zst"
 
-          curl -fSLO "${BASE_URL}/${IB_FILE}"
-          curl -fSLO "${BASE_URL}/sha256sums"
+          curl -fSLO --retry 3 --retry-delay 2 "${BASE_URL}/${IB_FILE}"
+          curl -fSLO --retry 3 --retry-delay 2 "${BASE_URL}/sha256sums"
           grep "${IB_FILE}" sha256sums | sha256sum -c -
 
           mkdir -p imagebuilder
           tar --zstd -xf "${IB_FILE}" -C imagebuilder --strip-components=1
           rm -f "${IB_FILE}"
 
-      - name: 注入官方第三方 APK 源与公钥（Nikki / PassWall / OpenClash）
+      - name: 注入并严格校验官方第三方 APK 源与公钥（Nikki / PassWall / OpenClash）
         run: |
           mkdir -p imagebuilder/keys imagebuilder/packages
           mkdir -p files/etc/apk/keys files/etc/apk/repositories.d
 
-          # 1. Nikki 官方 25.12 APK 源与公钥
-          curl -fsSL "https://nikkinikki.pages.dev/public-key.pem" -o imagebuilder/keys/nikki.pem
+          # 1. Nikki 官方 25.12 APK 源与公钥（严格校验）
+          curl -fsSL --retry 3 --retry-delay 2 "https://nikkinikki.pages.dev/public-key.pem" -o imagebuilder/keys/nikki.pem
+          if [ ! -s imagebuilder/keys/nikki.pem ] || ! grep -q "BEGIN PUBLIC KEY" imagebuilder/keys/nikki.pem; then
+            echo "::error::Nikki 官方公钥下载失败或内容异常，已中止构建以保障安全"
+            exit 1
+          fi
           cp imagebuilder/keys/nikki.pem files/etc/apk/keys/nikki.pem
           NIKKI_FEED="https://nikkinikki.pages.dev/openwrt-25.12/x86_64/nikki/packages.adb"
 
-          # 2. PassWall & PassWall2 官方 25.12 APK 源与公钥
-          curl -fsSL "https://downloads.sourceforge.net/project/openwrt-passwall-build/apk.pub" -o imagebuilder/keys/passwall.pem || true
-          [ -s imagebuilder/keys/passwall.pem ] && cp imagebuilder/keys/passwall.pem files/etc/apk/keys/passwall.pem
+          # 2. PassWall & PassWall2 官方 25.12 APK 源与公钥（严格校验）
+          curl -fsSL --retry 3 --retry-delay 2 "https://downloads.sourceforge.net/project/openwrt-passwall-build/apk.pub" -o imagebuilder/keys/passwall.pem
+          if [ ! -s imagebuilder/keys/passwall.pem ] || ! grep -q "BEGIN PUBLIC KEY" imagebuilder/keys/passwall.pem; then
+            echo "::error::PassWall 官方公钥下载失败或内容异常，已中止构建以保障安全"
+            exit 1
+          fi
+          cp imagebuilder/keys/passwall.pem files/etc/apk/keys/passwall.pem
           PW_BASE="https://master.dl.sourceforge.net/project/openwrt-passwall-build/releases/packages-25.12/x86_64"
           PW_PKG_FEED="${PW_BASE}/passwall_packages/packages.adb"
           PW_LUCI_FEED="${PW_BASE}/passwall_luci/packages.adb"
@@ -113,7 +122,7 @@ jobs:
             echo "$PW2_FEED"
           } >> "$REPO_FILE"
 
-          # 同步持久化到固件内，刷机后支持 apk update 在线升级插件
+          # 同步持久化到固件内，刷机后支持 apk update 在线校验并升级白名单插件
           {
             echo "$NIKKI_FEED"
             echo "$PW_PKG_FEED"
@@ -122,21 +131,22 @@ jobs:
           } > files/etc/apk/repositories.d/customfeeds.list
 
           # 3. 从原作者 Release 拉取最新 OpenClash .apk 放入本地 packages 目录
-          OC_URL=$(curl -fsSL "https://api.github.com/repos/vernesong/OpenClash/releases/latest" \
+          OC_URL=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/vernesong/OpenClash/releases/latest" \
             | jq -r '.assets[] | select(.name | test("luci-app-openclash.*\\.apk$")) | .browser_download_url' \
             | head -n 1)
           if [ -n "$OC_URL" ]; then
             echo "下载 OpenClash: $OC_URL"
-            curl -fSL "$OC_URL" -o "imagebuilder/packages/$(basename "$OC_URL")"
+            curl -fSL --retry 3 --retry-delay 2 "$OC_URL" -o "imagebuilder/packages/$(basename "$OC_URL")"
           else
             echo "::warning::未找到 OpenClash .apk 资源，本次将跳过 OpenClash"
           fi
 
-      - name: 渲染首次开机初始化脚本
+      - name: 渲染首次开机脚本并写入构建指纹
         run: |
           LAN_IP="${{ inputs.lan_ip || '192.168.10.1' }}"
           ROOT_PASS="${{ inputs.root_password || '' }}"
           BRIDGE_EXTRA="${{ inputs.bridge_extra_nics || 'false' }}"
+          ROOTFS_SIZE="${{ inputs.rootfs_partsize || '1024' }}"
 
           sed -i "s|__LAN_IP__|${LAN_IP}|g" files/etc/uci-defaults/99-custom-init
           sed -i "s|__BRIDGE_EXTRA_NICS__|${BRIDGE_EXTRA}|g" files/etc/uci-defaults/99-custom-init
@@ -148,7 +158,18 @@ jobs:
             sed -i "s|__ROOT_PASS_HASH__||g" files/etc/uci-defaults/99-custom-init
           fi
 
+          # 写入构建指纹文件，方便登录路由器核对当前固件版本
+          cat <<EOF > files/etc/custom-build-info
+          IMMORTALWRT_VERSION=${{ steps.version.outputs.ver }}
+          BUILD_DATE=${{ steps.version.outputs.build_date }}
+          REPO_COMMIT=${{ steps.version.outputs.short_sha }}
+          DEFAULT_LAN_IP=${LAN_IP}
+          ROOTFS_PARTSIZE=${ROOTFS_SIZE}MB
+          EOF
+
+          # 确保脚本具备可执行权限（兼容 Windows 提交）
           chmod +x files/etc/uci-defaults/99-custom-init
+          chmod +x files/usr/bin/upgrade-plugins
 
       - name: 构建 x86_64 固件镜像
         run: |
@@ -181,37 +202,170 @@ jobs:
           mkdir -p release_assets
           OUT_DIR="imagebuilder/bin/targets/x86/64"
 
-          # 复制 UEFI / Legacy BIOS 镜像与软件包清单
           cp ${OUT_DIR}/*squashfs-combined-efi.img.gz release_assets/
           cp ${OUT_DIR}/*squashfs-combined.img.gz release_assets/
           cp ${OUT_DIR}/*.manifest release_assets/manifest.txt
 
-          # 自动转换压缩版 qcow2 供 PVE 直接导入
           EFI_IMG_GZ=$(ls release_assets/*squashfs-combined-efi.img.gz | head -n 1)
           QCOW2_NAME=$(basename "$EFI_IMG_GZ" .img.gz).qcow2
           gzip -dc "$EFI_IMG_GZ" > /tmp/efi.img
           qemu-img convert -f raw -O qcow2 -c /tmp/efi.img "release_assets/${QCOW2_NAME}"
           rm -f /tmp/efi.img
 
-          # 生成 SHA256 校验文件
           cd release_assets
           sha256sum * > sha256sums.txt
           ls -lh
 
+      - name: 对比上一版 Manifest 生成变更日志并判定是否跳过发布
+        id: diff
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_VER: ${{ steps.version.outputs.ver }}
+          BUILD_DATE: ${{ steps.version.outputs.build_date }}
+          SHORT_SHA: ${{ steps.version.outputs.short_sha }}
+          LAN_IP: ${{ inputs.lan_ip || '192.168.10.1' }}
+          ROOTFS_SIZE: ${{ inputs.rootfs_partsize || '1024' }}
+        run: |
+          # 拉取最新一次 Release 的 manifest.txt（兼容公开与私有仓库）
+          LATEST_JSON=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GH_REPO}/releases/latest" || true)
+
+          PREV_TAG=""
+          rm -f /tmp/prev_manifest.txt
+          if [ -n "$LATEST_JSON" ]; then
+            PREV_TAG=$(echo "$LATEST_JSON" | jq -r '.tag_name // empty')
+            ASSET_API_URL=$(echo "$LATEST_JSON" | jq -r '.assets[]? | select(.name == "manifest.txt") | .url' | head -n 1)
+            if [ -n "$ASSET_API_URL" ]; then
+              curl -fsSL \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/octet-stream" \
+                "$ASSET_API_URL" -o /tmp/prev_manifest.txt || true
+            fi
+          fi
+
+          export PREV_TAG
+          python3 - << 'EOF'
+          import os
+
+          def load_manifest(path):
+              pkgs = {}
+              if not os.path.exists(path):
+                  return pkgs
+              with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                  for line in f:
+                      line = line.strip()
+                      if ' - ' in line:
+                          name, ver = line.split(' - ', 1)
+                          pkgs[name.strip()] = ver.strip()
+              return pkgs
+
+          prev_pkgs = load_manifest('/tmp/prev_manifest.txt')
+          curr_pkgs = load_manifest('release_assets/manifest.txt')
+
+          key_pkgs = [
+              'kernel', 'dnsmasq-full', 'firewall4',
+              'luci-app-homeproxy', 'nikki', 'luci-app-nikki',
+              'luci-app-passwall', 'luci-app-passwall2', 'luci-app-openclash',
+              'sing-box', 'xray-core', 'luci-app-diskman',
+              'luci-app-qbittorrent', 'luci-app-aria2'
+          ]
+
+          updated, added, removed = [], [], []
+          if prev_pkgs:
+              for k in sorted(set(prev_pkgs) | set(curr_pkgs)):
+                  if k in prev_pkgs and k in curr_pkgs:
+                      if prev_pkgs[k] != curr_pkgs[k]:
+                          updated.append((k, prev_pkgs[k], curr_pkgs[k]))
+                  elif k in curr_pkgs:
+                      added.append((k, curr_pkgs[k]))
+                  else:
+                      removed.append((k, prev_pkgs[k]))
+
+          has_changes = (not prev_pkgs) or bool(updated or added or removed)
+          event_name = os.environ.get('EVENT_NAME', '')
+          skip_release = (event_name == 'schedule') and (not has_changes)
+
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f"has_changes={'true' if has_changes else 'false'}\n")
+              out.write(f"skip_release={'true' if skip_release else 'false'}\n")
+
+          lines = [
+              "### 固件信息",
+              f"- **基础版本**：ImmortalWrt `{os.environ['TARGET_VER']}`（官方 `apk` 源与官方内核）",
+              f"- **构建指纹**：`{os.environ['BUILD_DATE']}` / Commit `{os.environ['SHORT_SHA']}`（机内可查看 `/etc/custom-build-info`）",
+              f"- **默认 LAN 口**：`eth0`（首次开机默认 IP: `{os.environ['LAN_IP']}`，保留配置升级不覆盖）",
+              f"- **RootFS 分区**：`{os.environ['ROOTFS_SIZE']} MB`",
+              "- **日常插件更新**：SSH / ttyd 执行 `upgrade-plugins` 可安全预览并更新白名单插件",
+              "",
+              "### 镜像选择指南",
+              "- `*-combined-efi.img.gz`：物理机 UEFI 启动 / 物理机与 PVE 保留配置 `sysupgrade` 升级",
+              "- `*-combined.img.gz`：传统 Legacy BIOS 物理机启动",
+              "- `*-combined-efi.qcow2`：PVE (OVMF/UEFI) 虚拟机首次创建直接导入",
+              "",
+          ]
+
+          prev_tag = os.environ.get('PREV_TAG', '')
+          if not prev_pkgs:
+              lines.append("### 软件包版本清单")
+              lines.append("首次构建或未找到上一版 `manifest.txt`，当前核心组件版本如下：")
+              lines.append("")
+              lines.append("| 组件 | 当前版本 |")
+              lines.append("| :--- | :--- |")
+              for k in key_pkgs:
+                  if k in curr_pkgs:
+                      lines.append(f"| `{k}` | `{curr_pkgs[k]}` |")
+          elif not (updated or added or removed):
+              lines.append(f"### 对比上一版（`{prev_tag}`）变动")
+              lines.append("本次为手动强制触发构建，所有软件包版本与上一版完全一致。")
+          else:
+              total = len(updated) + len(added) + len(removed)
+              lines.append(f"### 对比上一版（`{prev_tag}`）变动（共 {total} 项）")
+              key_changes = [x for x in updated if x[0] in key_pkgs]
+              if key_changes:
+                  lines.append("")
+                  lines.append("**核心组件更新：**")
+                  lines.append("| 组件 | 旧版本 | 新版本 |")
+                  lines.append("| :--- | :--- | :--- |")
+                  for k, ov, nv in key_changes:
+                      lines.append(f"| `{k}` | `{ov}` | `{nv}` |")
+              lines.append("")
+              lines.append(f"<details><summary>展开查看全部软件包变动（更新 {len(updated)} / 新增 {len(added)} / 移除 {len(removed)}）</summary>")
+              lines.append("")
+              if updated:
+                  lines.append("#### 更新")
+                  for k, ov, nv in updated:
+                      lines.append(f"- `{k}`: `{ov}` → `{nv}`")
+              if added:
+                  lines.append("#### 新增")
+                  for k, nv in added:
+                      lines.append(f"- `{k}`: `{nv}`")
+              if removed:
+                  lines.append("#### 移除")
+                  for k, ov in removed:
+                      lines.append(f"- `{k}`: `{ov}`")
+              lines.append("")
+              lines.append("</details>")
+
+          with open('/tmp/release_body.md', 'w', encoding='utf-8') as f:
+              f.write('\n'.join(lines) + '\n')
+
+          print(f"has_changes={has_changes}, skip_release={skip_release}")
+          EOF
+
       - name: 发布至 GitHub Releases
+        if: steps.diff.outputs.skip_release != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v${{ steps.version.outputs.ver }}-${{ steps.version.outputs.build_date }}"
           name: "ImmortalWrt ${{ steps.version.outputs.ver }} x86_64 (${{ steps.version.outputs.build_date }})"
-          body: |
-            ### 固件信息
-            - **基础版本**：ImmortalWrt `${{ steps.version.outputs.ver }}`（官方 `apk` 源与官方内核）
-            - **默认 LAN 口**：`eth0`（IP: `${{ inputs.lan_ip || '192.168.10.1' }}`）
-            - **RootFS 分区**：`${{ inputs.rootfs_partsize || '1024' }} MB`
-            - **核心特性**：原生 IPv6 (DHCPv6-PD + SLAAC)、TCP BBR + FullCone NAT、物理机 & PVE 全驱动、五合一代理插件（默认关闭）、磁盘管理与下载套件
-
-            ### 镜像选择指南
-            - `*-combined-efi.img.gz`：物理机 UEFI 启动 / 保留配置 `sysupgrade` 升级
-            - `*-combined.img.gz`：传统 Legacy BIOS 物理机启动
-            - `*-combined-efi.qcow2`：PVE (OVMF/UEFI) 虚拟机直接导入
+          body_path: /tmp/release_body.md
           files: release_assets/*
+
+      - name: 定时构建无变动提示
+        if: steps.diff.outputs.skip_release == 'true'
+        run: |
+          echo "所有软件包版本与最新 Release 完全一致，本次定时构建已自动跳过发布。"
