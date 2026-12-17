@@ -82,8 +82,9 @@ jobs:
           curl -fSLO "${BASE_URL}/sha256sums"
           grep "${IB_FILE}" sha256sums | sha256sum -c -
 
-          tar --zstd -xf "${IB_FILE}"
-          mv immortalwrt-imagebuilder-* imagebuilder
+          mkdir -p imagebuilder
+          tar --zstd -xf "${IB_FILE}" -C imagebuilder --strip-components=1
+          rm -f "${IB_FILE}"
 
       - name: 注入官方第三方 APK 源与公钥（Nikki / PassWall / OpenClash）
         run: |
