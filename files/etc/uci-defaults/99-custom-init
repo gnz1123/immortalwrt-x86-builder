@@ -11,7 +11,7 @@ ROOT_PASS_HASH="__ROOT_PASS_HASH__"
 BRIDGE_EXTRA_NICS="__BRIDGE_EXTRA_NICS__"
 
 # ------------------------------------------------
-# 1. 网口规划：固定 eth0 为 LAN，智能适配 WAN / 多网口
+# 1. 网口规划：固定 eth0 为 LAN，智能适配 WAN / WAN6 / 多网口
 # ------------------------------------------------
 uci -q delete network.@device[0]
 uci add network device >/dev/null
@@ -33,6 +33,7 @@ uci set network.lan.device='br-lan'
 uci set network.lan.proto='static'
 uci set network.lan.ipaddr="${LAN_IP:-192.168.10.1}"
 uci set network.lan.netmask='255.255.255.0'
+# 保留前缀分配长度，后续手动开启 RA/DHCPv6 时即开即用
 uci set network.lan.ip6assign='60'
 
 if [ -d /sys/class/net/eth1 ]; then
@@ -40,6 +41,7 @@ if [ -d /sys/class/net/eth1 ]; then
   uci set network.wan.device='eth1'
   uci set network.wan.proto='dhcp'
 
+  # 保持 WAN6 接口默认启用，随时可获取上级 IPv6 与前缀
   uci set network.wan6=interface
   uci set network.wan6.device='eth1'
   uci set network.wan6.proto='dhcpv6'
@@ -54,14 +56,13 @@ uci set network.globals.packet_steering='1'
 uci commit network
 
 # ------------------------------------------------
-# 2. 完善 IPv6 分发（SLAAC + 有状态/无状态 DHCPv6）
+# 2. 默认关闭 LAN 侧 IPv4 DHCP 与 IPv6 分发服务（防内网冲突，按需手动开启）
 # ------------------------------------------------
-uci set dhcp.lan.ra='server'
-uci set dhcp.lan.dhcpv6='server'
-uci set dhcp.lan.ra_slaac='1'
+uci set dhcp.lan.ignore='1'
+uci set dhcp.lan.ra='disabled'
+uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ndp='disabled'
 uci -q delete dhcp.lan.ra_flags
-uci add_list dhcp.lan.ra_flags='managed-config'
-uci add_list dhcp.lan.ra_flags='other-config'
 uci set dhcp.@dnsmasq[0].filter_aaaa='0'
 uci set dhcp.@dnsmasq[0].rebind_protection='1'
 uci commit dhcp
