@@ -50,7 +50,7 @@ jobs:
       - name: 安装构建依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y zstd qemu-utils curl jq wget unzip gawk file
+          sudo apt-get install -y zstd qemu-utils curl jq wget unzip gawk file genisoimage
 
       - name: 解析 ImmortalWrt 25.12+ 最新稳定版
         id: version
