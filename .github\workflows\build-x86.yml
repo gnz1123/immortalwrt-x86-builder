@@ -1,0 +1,216 @@
+name: Build ImmortalWrt 25.12+ x86_64
+
+on:
+  workflow_dispatch:
+    inputs:
+      immortalwrt_version:
+        description: 'ImmortalWrt 版本号（填 auto 自动追踪 25.12 最新稳定版）'
+        required: true
+        default: 'auto'
+        type: string
+      lan_ip:
+        description: '首次开机默认 LAN IP 地址（刷机后可在后台随时修改）'
+        required: true
+        default: '192.168.10.1'
+        type: string
+      root_password:
+        description: '默认 root 登录密码（留空则保持系统默认无密码）'
+        required: false
+        default: ''
+        type: string
+      rootfs_partsize:
+        description: 'RootFS 分区大小（单位 MB，建议 1024）'
+        required: true
+        default: '1024'
+        type: string
+      bridge_extra_nics:
+        description: '将 eth2 及以上多余物理网口自动桥接进 LAN 口'
+        required: false
+        default: false
+        type: boolean
+      include_netdata:
+        description: '集成 Netdata 实时全维度监控面板（额外占用约 60MB 内存）'
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    # 每周日北京时间 11:00 (UTC 03:00) 自动检查并构建最新 25.12.x 固件
+    - cron: '0 3 * * 0'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd qemu-utils curl jq wget unzip gawk file
+
+      - name: 解析 ImmortalWrt 25.12+ 最新稳定版
+        id: version
+        run: |
+          INPUT_VER="${{ inputs.immortalwrt_version || 'auto' }}"
+          if [ "$INPUT_VER" = "auto" ]; then
+            VER=$(curl -fsSL https://downloads.immortalwrt.org/releases/ \
+              | grep -oE '25\.12\.[0-9]+' \
+              | sort -uV \
+              | tail -n 1)
+          else
+            VER="$INPUT_VER"
+          fi
+          if [ -z "$VER" ]; then
+            echo "无法解析 ImmortalWrt 25.12 版本号！"
+            exit 1
+          fi
+          echo "目标构建版本: $VER"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
+
+      - name: 下载并校验官方 ImageBuilder
+        run: |
+          VER="${{ steps.version.outputs.ver }}"
+          BASE_URL="https://downloads.immortalwrt.org/releases/${VER}/targets/x86/64"
+          IB_FILE="immortalwrt-imagebuilder-${VER}-x86-64.Linux-x86_64.tar.zst"
+
+          curl -fSLO "${BASE_URL}/${IB_FILE}"
+          curl -fSLO "${BASE_URL}/sha256sums"
+          grep "${IB_FILE}" sha256sums | sha256sum -c -
+
+          tar --zstd -xf "${IB_FILE}"
+          mv immortalwrt-imagebuilder-* imagebuilder
+
+      - name: 注入官方第三方 APK 源与公钥（Nikki / PassWall / OpenClash）
+        run: |
+          mkdir -p imagebuilder/keys imagebuilder/packages
+          mkdir -p files/etc/apk/keys files/etc/apk/repositories.d
+
+          # 1. Nikki 官方 25.12 APK 源与公钥
+          curl -fsSL "https://nikkinikki.pages.dev/public-key.pem" -o imagebuilder/keys/nikki.pem
+          cp imagebuilder/keys/nikki.pem files/etc/apk/keys/nikki.pem
+          NIKKI_FEED="https://nikkinikki.pages.dev/openwrt-25.12/x86_64/nikki/packages.adb"
+
+          # 2. PassWall & PassWall2 官方 25.12 APK 源与公钥
+          curl -fsSL "https://downloads.sourceforge.net/project/openwrt-passwall-build/apk.pub" -o imagebuilder/keys/passwall.pem || true
+          [ -s imagebuilder/keys/passwall.pem ] && cp imagebuilder/keys/passwall.pem files/etc/apk/keys/passwall.pem
+          PW_BASE="https://master.dl.sourceforge.net/project/openwrt-passwall-build/releases/packages-25.12/x86_64"
+          PW_PKG_FEED="${PW_BASE}/passwall_packages/packages.adb"
+          PW_LUCI_FEED="${PW_BASE}/passwall_luci/packages.adb"
+          PW2_FEED="${PW_BASE}/passwall2/packages.adb"
+
+          # 写入 ImageBuilder 仓库配置
+          REPO_FILE="imagebuilder/repositories"
+          {
+            echo "$NIKKI_FEED"
+            echo "$PW_PKG_FEED"
+            echo "$PW_LUCI_FEED"
+            echo "$PW2_FEED"
+          } >> "$REPO_FILE"
+
+          # 同步持久化到固件内，刷机后支持 apk update 在线升级插件
+          {
+            echo "$NIKKI_FEED"
+            echo "$PW_PKG_FEED"
+            echo "$PW_LUCI_FEED"
+            echo "$PW2_FEED"
+          } > files/etc/apk/repositories.d/customfeeds.list
+
+          # 3. 从原作者 Release 拉取最新 OpenClash .apk 放入本地 packages 目录
+          OC_URL=$(curl -fsSL "https://api.github.com/repos/vernesong/OpenClash/releases/latest" \
+            | jq -r '.assets[] | select(.name | test("luci-app-openclash.*\\.apk$")) | .browser_download_url' \
+            | head -n 1)
+          if [ -n "$OC_URL" ]; then
+            echo "下载 OpenClash: $OC_URL"
+            curl -fSL "$OC_URL" -o "imagebuilder/packages/$(basename "$OC_URL")"
+          else
+            echo "::warning::未找到 OpenClash .apk 资源，本次将跳过 OpenClash"
+          fi
+
+      - name: 渲染首次开机初始化脚本
+        run: |
+          LAN_IP="${{ inputs.lan_ip || '192.168.10.1' }}"
+          ROOT_PASS="${{ inputs.root_password || '' }}"
+          BRIDGE_EXTRA="${{ inputs.bridge_extra_nics || 'false' }}"
+
+          sed -i "s|__LAN_IP__|${LAN_IP}|g" files/etc/uci-defaults/99-custom-init
+          sed -i "s|__BRIDGE_EXTRA_NICS__|${BRIDGE_EXTRA}|g" files/etc/uci-defaults/99-custom-init
+
+          if [ -n "$ROOT_PASS" ]; then
+            PASS_HASH=$(openssl passwd -6 "$ROOT_PASS")
+            sed -i "s|__ROOT_PASS_HASH__|${PASS_HASH}|g" files/etc/uci-defaults/99-custom-init
+          else
+            sed -i "s|__ROOT_PASS_HASH__||g" files/etc/uci-defaults/99-custom-init
+          fi
+
+          chmod +x files/etc/uci-defaults/99-custom-init
+
+      - name: 构建 x86_64 固件镜像
+        run: |
+          DRIVERS=$(grep -vE '^\s*(#|$)' config/drivers.txt | tr '\n' ' ')
+          PKGS=$(grep -vE '^\s*(#|$)' config/packages.txt | tr '\n' ' ')
+
+          # 若未下载到 OpenClash .apk 则从包列表移除防止中断
+          if ! ls imagebuilder/packages/luci-app-openclash*.apk >/dev/null 2>&1; then
+            PKGS=$(echo "$PKGS" | sed 's/luci-app-openclash//g')
+          fi
+
+          # 可选 Netdata
+          if [ "${{ inputs.include_netdata }}" = "true" ]; then
+            PKGS="$PKGS luci-app-netdata luci-i18n-netdata-zh-cn"
+          fi
+
+          ALL_PACKAGES="$DRIVERS $PKGS"
+          ROOTFS_SIZE="${{ inputs.rootfs_partsize || '1024' }}"
+
+          echo "最终打包参数 ROOTFS_PARTSIZE=${ROOTFS_SIZE}"
+          cd imagebuilder
+          make image \
+            PROFILE="generic" \
+            PACKAGES="$ALL_PACKAGES" \
+            FILES="../files" \
+            ROOTFS_PARTSIZE="$ROOTFS_SIZE"
+
+      - name: 转换 PVE 专用 QCOW2 并整理产物
+        run: |
+          mkdir -p release_assets
+          OUT_DIR="imagebuilder/bin/targets/x86/64"
+
+          # 复制 UEFI / Legacy BIOS 镜像与软件包清单
+          cp ${OUT_DIR}/*squashfs-combined-efi.img.gz release_assets/
+          cp ${OUT_DIR}/*squashfs-combined.img.gz release_assets/
+          cp ${OUT_DIR}/*.manifest release_assets/manifest.txt
+
+          # 自动转换压缩版 qcow2 供 PVE 直接导入
+          EFI_IMG_GZ=$(ls release_assets/*squashfs-combined-efi.img.gz | head -n 1)
+          QCOW2_NAME=$(basename "$EFI_IMG_GZ" .img.gz).qcow2
+          gzip -dc "$EFI_IMG_GZ" > /tmp/efi.img
+          qemu-img convert -f raw -O qcow2 -c /tmp/efi.img "release_assets/${QCOW2_NAME}"
+          rm -f /tmp/efi.img
+
+          # 生成 SHA256 校验文件
+          cd release_assets
+          sha256sum * > sha256sums.txt
+          ls -lh
+
+      - name: 发布至 GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "v${{ steps.version.outputs.ver }}-${{ steps.version.outputs.build_date }}"
+          name: "ImmortalWrt ${{ steps.version.outputs.ver }} x86_64 (${{ steps.version.outputs.build_date }})"
+          body: |
+            ### 固件信息
+            - **基础版本**：ImmortalWrt `${{ steps.version.outputs.ver }}`（官方 `apk` 源与官方内核）
+            - **默认 LAN 口**：`eth0`（IP: `${{ inputs.lan_ip || '192.168.10.1' }}`）
+            - **RootFS 分区**：`${{ inputs.rootfs_partsize || '1024' }} MB`
+            - **核心特性**：原生 IPv6 (DHCPv6-PD + SLAAC)、TCP BBR + FullCone NAT、物理机 & PVE 全驱动、五合一代理插件（默认关闭）、磁盘管理与下载套件
+
+            ### 镜像选择指南
+            - `*-combined-efi.img.gz`：物理机 UEFI 启动 / 保留配置 `sysupgrade` 升级
+            - `*-combined.img.gz`：传统 Legacy BIOS 物理机启动
+            - `*-combined-efi.qcow2`：PVE (OVMF/UEFI) 虚拟机直接导入
+          files: release_assets/*
