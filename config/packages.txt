@@ -9,8 +9,6 @@ luci-ssl
 luci-compat
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
-luci-app-attendedsysupgrade
-luci-i18n-attendedsysupgrade-zh-cn
 ca-bundle
 curl
 wget-ssl
