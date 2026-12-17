@@ -1,0 +1,61 @@
+# ================================
+# PVE / KVM / ESXi 虚拟机专用驱动
+# ================================
+kmod-virtio-net
+kmod-virtio-blk
+kmod-virtio-scsi
+kmod-virtio-balloon
+qemu-ga
+kmod-e1000
+kmod-e1000e
+kmod-vmxnet3
+
+# ================================
+# 主流物理机有线网卡 (Intel / Realtek / USB)
+# ================================
+kmod-igc
+kmod-igb
+kmod-ixgbe
+kmod-i40e
+# Linux 6.12 主线 r8169 已原生支持 RTL8111/8125/8126，稳定性最佳
+kmod-r8169
+kmod-usb-net-rtl8152
+kmod-usb-net-asix-ax88179
+
+# ================================
+# 存储控制器、USB 与文件系统
+# ================================
+kmod-nvme
+kmod-ata-ahci
+kmod-usb3
+kmod-usb-storage
+kmod-usb-storage-uas
+kmod-fs-ext4
+kmod-fs-ntfs3
+kmod-fs-exfat
+kmod-fs-btrfs
+kmod-fs-vfat
+
+# ================================
+# CPU 微码、传感器与硬件工具
+# ================================
+intel-microcode
+amd64-microcode
+lm-sensors
+autocore
+pciutils
+usbutils
+
+# ================================
+# 网络加速、IPv6 与透明代理内核模块
+# ================================
+kmod-tcp-bbr
+irqbalance
+kmod-tun
+kmod-dummy
+kmod-inet-diag
+kmod-nft-tproxy
+kmod-nft-socket
+kmod-nft-fullcone
+kmod-nf-nat6
+kmod-nft-nat

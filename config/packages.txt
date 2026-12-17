@@ -1,0 +1,110 @@
+# ================================
+# 基础系统、中文环境与 dnsmasq-full 替换
+# ================================
+-dnsmasq
+dnsmasq-full
+default-settings-chn
+luci
+luci-ssl
+luci-compat
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
+luci-app-attendedsysupgrade
+luci-i18n-attendedsysupgrade-zh-cn
+ca-bundle
+curl
+wget-ssl
+openssh-sftp-server
+bash
+ip-full
+ipset
+yq
+htop
+nano
+tar
+unzip
+
+# ================================
+# 完整 IPv6 协议栈（DHCPv6-PD / SLAAC / 隧道）
+# ================================
+odhcp6c
+odhcpd-ipv6only
+luci-proto-ipv6
+6in4
+
+# ================================
+# 系统全局概况监控与终端
+# ================================
+luci-app-statistics
+luci-i18n-statistics-zh-cn
+collectd-mod-cpu
+collectd-mod-interface
+collectd-mod-memory
+collectd-mod-load
+collectd-mod-thermal
+collectd-mod-conntrack
+luci-app-nlbwmon
+luci-i18n-nlbwmon-zh-cn
+luci-app-ttyd
+luci-i18n-ttyd-zh-cn
+luci-app-upnp
+luci-i18n-upnp-zh-cn
+
+# ================================
+# 经典主题集合（默认启用 Argon）
+# ================================
+luci-theme-argon
+luci-app-argon-config
+luci-i18n-argon-config-zh-cn
+luci-theme-bootstrap
+luci-theme-material
+luci-theme-openwrt-2020
+
+# ================================
+# 磁盘管理、健康监测与文件共享
+# ================================
+luci-app-diskman
+luci-i18n-diskman-zh-cn
+parted
+lsblk
+blkid
+e2fsprogs
+dosfstools
+smartmontools
+luci-app-hd-idle
+luci-i18n-hd-idle-zh-cn
+block-mount
+luci-app-samba4
+luci-i18n-samba4-zh-cn
+
+# ================================
+# 下载工具（Aria2 + qBittorrent）
+# ================================
+luci-app-aria2
+luci-i18n-aria2-zh-cn
+ariang
+luci-app-qbittorrent
+luci-i18n-qbittorrent-zh-cn
+
+# ================================
+# 五合一翻墙插件（均来自官方源，首次开机默认关闭）
+# ================================
+# 1. HomeProxy (ImmortalWrt 官方源)
+luci-app-homeproxy
+luci-i18n-homeproxy-zh-cn
+
+# 2. Nikki / Mihomo (原作者官方 25.12 源)
+nikki
+luci-app-nikki
+luci-i18n-nikki-zh-cn
+
+# 3. PassWall & PassWall2 (官方 25.12 源)
+luci-app-passwall
+luci-i18n-passwall-zh-cn
+luci-app-passwall2
+luci-i18n-passwall2-zh-cn
+
+# 4. OpenClash (原作者 Release .apk + 必要依赖)
+ruby
+ruby-yaml
+luci-app-openclash
