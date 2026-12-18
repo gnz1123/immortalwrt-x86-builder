@@ -64,7 +64,6 @@ luci-i18n-watchcat-zh-cn
 luci-app-frpc
 luci-i18n-frpc-zh-cn
 luci-app-socat
-luci-i18n-socat-zh-cn
 luci-app-sqm
 luci-i18n-sqm-zh-cn
 luci-app-commands
