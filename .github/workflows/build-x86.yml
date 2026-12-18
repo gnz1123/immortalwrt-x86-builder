@@ -260,17 +260,6 @@ jobs:
             PKGS=$(echo "$PKGS" | sed 's/luci-theme-kucat//g')
           fi
 
-          # 锁定本地下载的 PassWall / PassWall2 最新版（防止官方源版本号规则差异导致倒挂覆盖）
-          for pkg in luci-app-passwall luci-i18n-passwall-zh-cn luci-app-passwall2 luci-i18n-passwall2-zh-cn; do
-            APK_FILE=$(ls imagebuilder/packages/${pkg}-*.apk 2>/dev/null | head -n 1 || true)
-            if [ -n "$APK_FILE" ]; then
-              PKG_VER=$(basename "$APK_FILE" .apk)
-              PKG_VER="${PKG_VER#${pkg}-}"
-              PKGS=$(echo "$PKGS" | sed -E "s/(^|[[:space:]])${pkg}([[:space:]]|$)/\1${pkg}=${PKG_VER}\2/g")
-              echo "已锁定本地最新版: ${pkg}=${PKG_VER}"
-            fi
-          done
-
           # 可选 Netdata
           if [ "${{ inputs.include_netdata }}" = "true" ]; then
             PKGS="$PKGS luci-app-netdata luci-i18n-netdata-zh-cn"
