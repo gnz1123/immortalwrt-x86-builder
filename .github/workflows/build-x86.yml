@@ -87,7 +87,7 @@ jobs:
           tar --zstd -xf "${IB_FILE}" -C imagebuilder --strip-components=1
           rm -f "${IB_FILE}"
 
-      - name: 注入官方第三方 APK 源、公钥与离线内核（Nikki / PassWall / OpenClash / KuCat）
+      - name: 注入官方第三方 APK 源、公钥与离线内核（Nikki / PassWall / PassWall2 / OpenClash / KuCat）
         run: |
           mkdir -p imagebuilder/keys imagebuilder/packages
           mkdir -p files/etc/apk/keys files/etc/apk/repositories.d files/etc/openclash/core
@@ -101,7 +101,7 @@ jobs:
           cp imagebuilder/keys/nikki.pem files/etc/apk/keys/nikki.pem
           NIKKI_FEED="https://nikkinikki.pages.dev/openwrt-25.12/x86_64/nikki/packages.adb"
 
-          # 2. PassWall & PassWall2 官方 25.12 APK 源与公钥（严格校验）
+          # 2. PassWall & PassWall2 官方 25.12 APK 源与公钥（严格校验，提供内核与依赖）
           curl -fsSL --retry 3 --retry-delay 2 "https://downloads.sourceforge.net/project/openwrt-passwall-build/apk.pub" -o imagebuilder/keys/passwall.pem
           if [ ! -s imagebuilder/keys/passwall.pem ] || ! grep -q "BEGIN PUBLIC KEY" imagebuilder/keys/passwall.pem; then
             echo "::error::PassWall 官方公钥下载失败或内容异常，已中止构建以保障安全"
@@ -130,7 +130,7 @@ jobs:
             echo "$PW2_FEED"
           } > files/etc/apk/repositories.d/customfeeds.list
 
-          # 3. 从原作者 Release 拉取最新 OpenClash .apk
+          # 3. 从原作者 Release 拉取最新 OpenClash .apk 与离线内核/Geo 库
           OC_URL=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/vernesong/OpenClash/releases/latest" \
             | jq -r '.assets[] | select(.name | test("luci-app-openclash.*\\.apk$")) | .browser_download_url' \
             | head -n 1)
@@ -170,6 +170,40 @@ jobs:
             echo "最近 3 个 KuCat Release 资产列表（供排查）："
             echo "$KUCAT_JSON" | jq -r '.[0:3][] | .tag_name + ": " + ([.assets[].name] | join(", "))'
             echo "::warning::未找到 KuCat .apk 资源，本次将跳过 KuCat 主题"
+          fi
+
+          # 5. 从 PassWall 官方 GitHub Releases 直拉最新 25.12+ .apk（解决 SourceForge 源同步滞后）
+          PW_GH_JSON=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall/releases/latest" || true)
+          PW_GH_ASSETS=$(echo "$PW_GH_JSON" \
+            | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url')
+          if [ -z "$PW_GH_ASSETS" ]; then
+            PW_GH_ASSETS=$(echo "$PW_GH_JSON" \
+              | jq -r '.assets[]? | select(.name | test("^luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url')
+          fi
+          if [ -n "$PW_GH_ASSETS" ]; then
+            for url in $PW_GH_ASSETS; do
+              echo "下载最新 PassWall GitHub Release: $url"
+              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/$(basename "$url")"
+            done
+          else
+            echo "::warning::未找到 PassWall GitHub .apk，将回退使用 SourceForge 源版本"
+          fi
+
+          # 6. 从 PassWall2 官方 GitHub Releases 直拉最新 25.12+ .apk（解决 SourceForge 源同步滞后）
+          PW2_GH_JSON=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall2/releases/latest" || true)
+          PW2_GH_ASSETS=$(echo "$PW2_GH_JSON" \
+            | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url')
+          if [ -z "$PW2_GH_ASSETS" ]; then
+            PW2_GH_ASSETS=$(echo "$PW2_GH_JSON" \
+              | jq -r '.assets[]? | select(.name | test("^luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url')
+          fi
+          if [ -n "$PW2_GH_ASSETS" ]; then
+            for url in $PW2_GH_ASSETS; do
+              echo "下载最新 PassWall2 GitHub Release: $url"
+              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/$(basename "$url")"
+            done
+          else
+            echo "::warning::未找到 PassWall2 GitHub .apk，将回退使用 SourceForge 源版本"
           fi
 
       - name: 渲染首次开机脚本并写入构建指纹
