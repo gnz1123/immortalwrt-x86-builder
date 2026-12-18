@@ -49,6 +49,30 @@ luci-app-upnp
 luci-i18n-upnp-zh-cn
 
 # ================================
+# 网络增强、异地组网与实用工具（100% 官方 25.12 源）
+# ================================
+luci-app-ddns
+luci-i18n-ddns-zh-cn
+luci-proto-wireguard
+wireguard-tools
+luci-app-zerotier
+luci-i18n-zerotier-zh-cn
+luci-app-wol
+luci-i18n-wol-zh-cn
+luci-app-watchcat
+luci-i18n-watchcat-zh-cn
+luci-app-frpc
+luci-i18n-frpc-zh-cn
+luci-app-socat
+luci-i18n-socat-zh-cn
+luci-app-sqm
+luci-i18n-sqm-zh-cn
+luci-app-commands
+luci-i18n-commands-zh-cn
+luci-app-natmap
+luci-i18n-natmap-zh-cn
+
+# ================================
 # 经典主题集合（默认启用 Argon，可在后台切换 KuCat）
 # ================================
 luci-theme-argon
