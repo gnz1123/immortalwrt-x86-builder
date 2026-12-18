@@ -158,14 +158,17 @@ jobs:
             echo "::warning::未找到 OpenClash .apk 资源，本次将跳过 OpenClash"
           fi
 
-          # 4. 从原作者 Release 拉取最新 KuCat 主题 .apk
-          KUCAT_URL=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/sirpdboy/luci-theme-kucat/releases/latest" \
-            | jq -r '.assets[] | select(.name | test("luci-theme-kucat.*\\.apk$")) | .browser_download_url' \
+          # 4. 遍历最近 15 个 Releases 拉取 KuCat 3.x UCode .apk 主题
+          KUCAT_JSON=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/sirpdboy/luci-theme-kucat/releases?per_page=15")
+          KUCAT_URL=$(echo "$KUCAT_JSON" \
+            | jq -r '.[].assets[] | select(.name | test("luci-theme-kucat.*\\.apk$")) | .browser_download_url' \
             | head -n 1)
           if [ -n "$KUCAT_URL" ]; then
             echo "下载 KuCat 主题: $KUCAT_URL"
             curl -fSL --retry 3 --retry-delay 2 "$KUCAT_URL" -o "imagebuilder/packages/$(basename "$KUCAT_URL")"
           else
+            echo "最近 3 个 KuCat Release 资产列表（供排查）："
+            echo "$KUCAT_JSON" | jq -r '.[0:3][] | .tag_name + ": " + ([.assets[].name] | join(", "))'
             echo "::warning::未找到 KuCat .apk 资源，本次将跳过 KuCat 主题"
           fi
 
@@ -302,7 +305,9 @@ jobs:
               'luci-app-passwall', 'luci-app-passwall2', 'luci-app-openclash',
               'sing-box', 'xray-core', 'chinadns-ng', 'haproxy',
               'luci-theme-argon', 'luci-theme-kucat',
-              'luci-app-diskman', 'luci-app-qbittorrent', 'luci-app-aria2'
+              'luci-app-diskman', 'luci-app-qbittorrent', 'luci-app-aria2',
+              'luci-app-ddns', 'luci-proto-wireguard', 'luci-app-zerotier',
+              'luci-app-frpc', 'luci-app-sqm', 'luci-app-natmap'
           ]
 
           updated, added, removed = [], [], []
@@ -390,7 +395,7 @@ jobs:
 
       - name: 发布至 GitHub Releases
         if: steps.diff.outputs.skip_release != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: "v${{ steps.version.outputs.ver }}-${{ steps.version.outputs.build_date }}"
           name: "ImmortalWrt ${{ steps.version.outputs.ver }} x86_64 (${{ steps.version.outputs.build_date }})"
