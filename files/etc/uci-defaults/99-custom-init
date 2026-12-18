@@ -59,6 +59,7 @@ uci commit network
 # 2. 默认关闭 LAN 侧 IPv4 DHCP 与 IPv6 分发服务（防内网冲突，按需手动开启）
 # ------------------------------------------------
 uci set dhcp.lan.ignore='1'
+uci set dhcp.lan.dhcpv4='disabled'
 uci set dhcp.lan.ra='disabled'
 uci set dhcp.lan.dhcpv6='disabled'
 uci set dhcp.lan.ndp='disabled'
