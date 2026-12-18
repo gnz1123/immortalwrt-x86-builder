@@ -172,7 +172,7 @@ jobs:
             echo "::warning::未找到 KuCat .apk 资源，本次将跳过 KuCat 主题"
           fi
 
-          # 5. 从 PassWall 官方 GitHub Releases 直拉最新 25.12+ .apk（解决 SourceForge 源同步滞后）
+          # 5. 从 PassWall 官方 GitHub Releases 直拉最新 25.12+ .apk（剥离 25.12+_ 前缀以匹配 apk 索引）
           PW_GH_JSON=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall/releases/latest" || true)
           PW_GH_ASSETS=$(echo "$PW_GH_JSON" \
             | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url')
@@ -182,14 +182,15 @@ jobs:
           fi
           if [ -n "$PW_GH_ASSETS" ]; then
             for url in $PW_GH_ASSETS; do
-              echo "下载最新 PassWall GitHub Release: $url"
-              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/$(basename "$url")"
+              FNAME=$(basename "$url" | sed -E 's/^25\.12(\+|%2B)_//')
+              echo "下载最新 PassWall GitHub Release: $url -> $FNAME"
+              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/${FNAME}"
             done
           else
             echo "::warning::未找到 PassWall GitHub .apk，将回退使用 SourceForge 源版本"
           fi
 
-          # 6. 从 PassWall2 官方 GitHub Releases 直拉最新 25.12+ .apk（解决 SourceForge 源同步滞后）
+          # 6. 从 PassWall2 官方 GitHub Releases 直拉最新 25.12+ .apk（剥离 25.12+_ 前缀以匹配 apk 索引）
           PW2_GH_JSON=$(curl -fsSL --retry 3 --retry-delay 2 "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall2/releases/latest" || true)
           PW2_GH_ASSETS=$(echo "$PW2_GH_JSON" \
             | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url')
@@ -199,8 +200,9 @@ jobs:
           fi
           if [ -n "$PW2_GH_ASSETS" ]; then
             for url in $PW2_GH_ASSETS; do
-              echo "下载最新 PassWall2 GitHub Release: $url"
-              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/$(basename "$url")"
+              FNAME=$(basename "$url" | sed -E 's/^25\.12(\+|%2B)_//')
+              echo "下载最新 PassWall2 GitHub Release: $url -> $FNAME"
+              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/${FNAME}"
             done
           else
             echo "::warning::未找到 PassWall2 GitHub .apk，将回退使用 SourceForge 源版本"
@@ -248,6 +250,17 @@ jobs:
           if ! ls imagebuilder/packages/luci-theme-kucat*.apk >/dev/null 2>&1; then
             PKGS=$(echo "$PKGS" | sed 's/luci-theme-kucat//g')
           fi
+
+          # 锁定本地下载的 PassWall / PassWall2 最新版（防止官方源版本号规则差异导致倒挂覆盖）
+          for pkg in luci-app-passwall luci-i18n-passwall-zh-cn luci-app-passwall2 luci-i18n-passwall2-zh-cn; do
+            APK_FILE=$(ls imagebuilder/packages/${pkg}-*.apk 2>/dev/null | head -n 1 || true)
+            if [ -n "$APK_FILE" ]; then
+              PKG_VER=$(basename "$APK_FILE" .apk)
+              PKG_VER="${PKG_VER#${pkg}-}"
+              PKGS=$(echo "$PKGS" | sed -E "s/(^|[[:space:]])${pkg}([[:space:]]|$)/\1${pkg}=${PKG_VER}\2/g")
+              echo "已锁定本地最新版: ${pkg}=${PKG_VER}"
+            fi
+          done
 
           # 可选 Netdata
           if [ "${{ inputs.include_netdata }}" = "true" ]; then
