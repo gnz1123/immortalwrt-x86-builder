@@ -31,7 +31,7 @@ luci-proto-ipv6
 6in4
 
 # ================================
-# 系统全局概况监控与终端
+# 系统全局概况监控、终端与文件管理器
 # ================================
 luci-app-statistics
 luci-i18n-statistics-zh-cn
@@ -45,6 +45,8 @@ luci-app-nlbwmon
 luci-i18n-nlbwmon-zh-cn
 luci-app-ttyd
 luci-i18n-ttyd-zh-cn
+luci-app-filemanager
+luci-i18n-filemanager-zh-cn
 luci-app-upnp
 luci-i18n-upnp-zh-cn
 
@@ -100,7 +102,7 @@ luci-app-samba4
 luci-i18n-samba4-zh-cn
 
 # ================================
-# 下载工具（Aria2 + qBittorrent）
+# 下载工具（Aria2 + qBittorrent 默认内置；aMule 3.2.0 为构建可选项）
 # ================================
 luci-app-aria2
 luci-i18n-aria2-zh-cn
