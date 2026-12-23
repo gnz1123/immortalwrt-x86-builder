@@ -29,7 +29,7 @@ on:
         default: false
         type: boolean
       include_amule:
-        description: '集成 aMule 3.2.0 静态无头版（含 Web API，首次开机默认关闭）'
+        description: '集成 aMule 3.2.0 静态无头版（含 Web API 与 LuCI 页面，首次开机默认关闭）'
         required: false
         default: false
         type: boolean
@@ -92,7 +92,7 @@ jobs:
           tar --zstd -xf "${IB_FILE}" -C imagebuilder --strip-components=1
           rm -f "${IB_FILE}"
 
-      - name: 注入官方第三方 APK 源、公钥与离线内核（Nikki / PassWall / PassWall2 / OpenClash / KuCat）
+      - name: 注入官方第三方 APK 源、公钥与离线内核（Nikki / PassWall / PassWall2 / OpenClash / KuCat / 温度卡片）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -146,7 +146,7 @@ jobs:
           OC_JSON=$(gh_api "https://api.github.com/repos/vernesong/OpenClash/releases/latest" || true)
           OC_URL=$(echo "$OC_JSON" \
             | jq -r '.assets[]? | select(.name | test("luci-app-openclash.*\\.apk$")) | .browser_download_url' \
-            | head -n 1)
+            | head -n 1 || true)
           if [ -n "$OC_URL" ]; then
             echo "下载 OpenClash: $OC_URL"
             curl -fSL --retry 3 --retry-delay 2 "$OC_URL" -o "imagebuilder/packages/$(basename "$OC_URL")"
@@ -154,7 +154,7 @@ jobs:
             MIHOMO_JSON=$(gh_api "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" || true)
             MIHOMO_URL=$(echo "$MIHOMO_JSON" \
               | jq -r '.assets[]? | select(.name | test("mihomo-linux-amd64-compatible-v.*\\.gz$")) | .browser_download_url' \
-              | head -n 1)
+              | head -n 1 || true)
             if [ -n "$MIHOMO_URL" ]; then
               echo "预置 OpenClash Meta 内核: $MIHOMO_URL"
               curl -fSL --retry 3 --retry-delay 2 "$MIHOMO_URL" | gzip -dc > files/etc/openclash/core/clash_meta
@@ -172,7 +172,7 @@ jobs:
           KUCAT_JSON=$(gh_api "https://api.github.com/repos/sirpdboy/luci-theme-kucat/releases?per_page=15" || true)
           KUCAT_URL=$(echo "$KUCAT_JSON" \
             | jq -r '.[].assets[]? | select(.name | test("luci-theme-kucat.*\\.apk$")) | .browser_download_url' \
-            | head -n 1)
+            | head -n 1 || true)
           if [ -n "$KUCAT_URL" ]; then
             echo "下载 KuCat 主题: $KUCAT_URL"
             curl -fSL --retry 3 --retry-delay 2 "$KUCAT_URL" -o "imagebuilder/packages/$(basename "$KUCAT_URL")"
@@ -183,10 +183,10 @@ jobs:
           # 5. PassWall GitHub 最新 Release .apk（剥离 25.12+_ 前缀）
           PW_GH_JSON=$(gh_api "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall/releases/latest" || true)
           PW_GH_ASSETS=$(echo "$PW_GH_JSON" \
-            | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url')
+            | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url' || true)
           if [ -z "$PW_GH_ASSETS" ]; then
             PW_GH_ASSETS=$(echo "$PW_GH_JSON" \
-              | jq -r '.assets[]? | select(.name | test("^luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url')
+              | jq -r '.assets[]? | select(.name | test("^luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url' || true)
           fi
           if [ -n "$PW_GH_ASSETS" ]; then
             for url in $PW_GH_ASSETS; do
@@ -199,10 +199,10 @@ jobs:
           # 6. PassWall2 GitHub 最新 Release .apk（剥离 25.12+_ 前缀）
           PW2_GH_JSON=$(gh_api "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall2/releases/latest" || true)
           PW2_GH_ASSETS=$(echo "$PW2_GH_JSON" \
-            | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url')
+            | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url' || true)
           if [ -z "$PW2_GH_ASSETS" ]; then
             PW2_GH_ASSETS=$(echo "$PW2_GH_JSON" \
-              | jq -r '.assets[]? | select(.name | test("^luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url')
+              | jq -r '.assets[]? | select(.name | test("^luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url' || true)
           fi
           if [ -n "$PW2_GH_ASSETS" ]; then
             for url in $PW2_GH_ASSETS; do
@@ -212,7 +212,23 @@ jobs:
             done
           fi
 
-          # 7. 可选集成 aMule 3.2.0 x64 静态无头版
+          # 7. 拉取 LuCI 概览页温度卡片 luci-app-temp-status（25.12 架构无关 .apk）
+          TEMP_JSON=$(gh_api "https://api.github.com/repos/gSpotx2f/packages-openwrt/contents/25.12" || true)
+          TEMP_ASSETS=$(echo "$TEMP_JSON" \
+            | jq -r 'if type == "array" then .[] | select(.name | test("^luci-(app-temp-status|i18n-temp-status-zh-cn).*\\.apk$")) | .download_url else empty end' || true)
+          if [ -n "$TEMP_ASSETS" ]; then
+            for url in $TEMP_ASSETS; do
+              echo "下载温度卡片插件: $url"
+              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/$(basename "$url")"
+            done
+          else
+            echo "回退下载默认版本 luci-app-temp-status-0.8.1-r1.apk"
+            curl -fSL --retry 3 --retry-delay 2 \
+              "https://github.com/gSpotx2f/packages-openwrt/raw/master/25.12/luci-app-temp-status-0.8.1-r1.apk" \
+              -o "imagebuilder/packages/luci-app-temp-status-0.8.1-r1.apk" || true
+          fi
+
+          # 8. 可选集成 aMule 3.2.0 x64 静态无头版
           if [ "${{ inputs.include_amule }}" = "true" ]; then
             chmod +x scripts/install-amule.sh
             bash scripts/install-amule.sh x64 files
@@ -258,6 +274,12 @@ jobs:
           fi
           if ! ls imagebuilder/packages/luci-theme-kucat*.apk >/dev/null 2>&1; then
             PKGS=$(echo "$PKGS" | sed 's/luci-theme-kucat//g')
+          fi
+          if ! ls imagebuilder/packages/luci-app-temp-status*.apk >/dev/null 2>&1; then
+            PKGS=$(echo "$PKGS" | sed 's/luci-app-temp-status//g')
+          fi
+          if ls imagebuilder/packages/luci-i18n-temp-status-zh-cn*.apk >/dev/null 2>&1; then
+            PKGS="$PKGS luci-i18n-temp-status-zh-cn"
           fi
 
           if [ "${{ inputs.include_netdata }}" = "true" ]; then
@@ -350,7 +372,7 @@ jobs:
               'luci-app-passwall', 'luci-app-passwall2', 'luci-app-openclash',
               'sing-box', 'xray-core', 'chinadns-ng', 'haproxy',
               'luci-theme-argon', 'luci-theme-kucat',
-              'luci-app-filemanager', 'luci-app-diskman',
+              'luci-app-temp-status', 'luci-app-filemanager', 'luci-app-diskman',
               'luci-app-qbittorrent', 'luci-app-aria2',
               'luci-app-ddns', 'luci-proto-wireguard', 'luci-app-zerotier',
               'luci-app-frpc', 'luci-app-sqm', 'luci-app-natmap'
@@ -382,6 +404,7 @@ jobs:
               f"- **默认 LAN 口**：`eth0`（首次开机默认 IP: `{os.environ['LAN_IP']}`，默认关闭 LAN DHCP 与 IPv6 分发）",
               f"- **RootFS 分区**：`{os.environ['ROOTFS_SIZE']} MB`",
               f"- **aMule 3.2.0 静态版**：`{os.environ['INC_AMULE']}`",
+              "- **硬件监控**：已内置 CPU/硬盘温度传感器驱动与概览页温度卡片（`luci-app-temp-status`）",
               "- **离线核心预置**：已内置 `xray-core`、`sing-box`、`mihomo`、`clash_meta`、`chinadns-ng` 及 Geo 规则库",
               "",
               "### 镜像选择指南",
