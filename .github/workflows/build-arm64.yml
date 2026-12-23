@@ -19,9 +19,9 @@ on:
         default: 'auto'
         type: string
       openwrt_kernel:
-        description: 'Ophub 注入内核分支（如 6.12.y，会自动匹配各芯片最新稳定核）'
+        description: 'Ophub 注入内核分支（填 auto 自动匹配所选机型的最新稳定分支，也可手填如 6.12.y）'
         required: true
-        default: '6.12.y'
+        default: 'auto'
         type: string
       lan_ip:
         description: '首次开机默认 LAN IP 地址（默认关闭 LAN DHCP 与 IPv6）'
@@ -64,8 +64,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y zstd curl jq wget unzip gawk file
 
-      - name: 解析 ImmortalWrt 25.12+ 最新稳定版
+      - name: 解析 ImmortalWrt 25.12+ 最新稳定版与 Ophub 最新内核分支
         id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           INPUT_VER="${{ inputs.immortalwrt_version || 'auto' }}"
           if [ "$INPUT_VER" = "auto" ]; then
@@ -80,8 +82,39 @@ jobs:
             echo "无法解析 ImmortalWrt 25.12 版本号！"
             exit 1
           fi
+
+          INPUT_KERNEL="${{ inputs.openwrt_kernel || 'auto' }}"
+          BOARD="${{ inputs.target_board }}"
+          if [ "$INPUT_KERNEL" = "auto" ]; then
+            get_series() {
+              curl -fsSL --retry 3 --retry-delay 2 \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/ophub/kernel/releases/tags/$1" 2>/dev/null \
+                | jq -r '.assets[]?.name | select(test("\\.tar\\.gz$"))' \
+                | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' \
+                | awk -F. '{print $1"."$2".y"}' \
+                | sort -uV
+            }
+            STABLE_LIST=$(get_series "kernel_stable" || true)
+            RK35XX_LIST=$(get_series "kernel_rk35xx" || true)
+
+            if [ "$BOARD" = "s905d" ]; then
+              KERNEL=$(echo "$STABLE_LIST" | tail -n 1)
+            elif [ "$BOARD" = "h28k" ] || [ "$BOARD" = "h68k" ]; then
+              KERNEL=$(echo "$RK35XX_LIST" | tail -n 1)
+            else
+              KERNEL=$(comm -12 <(echo "$STABLE_LIST" | LC_ALL=C sort) <(echo "$RK35XX_LIST" | LC_ALL=C sort) | sort -V | tail -n 1)
+            fi
+            [ -z "$KERNEL" ] && KERNEL="6.12.y"
+          else
+            KERNEL="$INPUT_KERNEL"
+          fi
+
           echo "目标构建版本: $VER"
+          echo "目标内核分支: $KERNEL (机型: $BOARD)"
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "kernel=$KERNEL" >> "$GITHUB_OUTPUT"
           echo "build_date=$(date +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
           echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -274,7 +307,7 @@ jobs:
           ARCH=aarch64_generic
           TARGET_BOARD=${{ inputs.target_board }}
           IMMORTALWRT_VERSION=${{ steps.version.outputs.ver }}
-          OPHUB_KERNEL=${{ inputs.openwrt_kernel }}
+          OPHUB_KERNEL=${{ steps.version.outputs.kernel }}
           BUILD_DATE=${{ steps.version.outputs.build_date }}
           REPO_COMMIT=${{ steps.version.outputs.short_sha }}
           DEFAULT_LAN_IP=${LAN_IP}
@@ -329,7 +362,7 @@ jobs:
         with:
           openwrt_path: arm64_rootfs/openwrt-armsr-armv8-generic-rootfs.tar.gz
           openwrt_board: ${{ inputs.target_board }}
-          openwrt_kernel: ${{ inputs.openwrt_kernel }}
+          openwrt_kernel: ${{ steps.version.outputs.kernel }}
           auto_kernel: true
           openwrt_size: 384/${{ inputs.rootfs_size }}
           openwrt_ip: ${{ inputs.lan_ip }}
@@ -350,7 +383,7 @@ jobs:
           ### ARM64 固件信息（H28K / H68K / N1）
           - **目标机型**：\`${{ inputs.target_board }}\`
           - **基础版本**：ImmortalWrt \`${{ steps.version.outputs.ver }}\`（官方 \`armsr/armv8\` + Ophub 内核/DTB 封装）
-          - **内核系列**：\`${{ inputs.openwrt_kernel }}\`（自动追踪最新稳定版）
+          - **内核系列**：\`${{ steps.version.outputs.kernel }}\`（自动追踪最新稳定版）
           - **构建指纹**：\`${{ steps.version.outputs.build_date }}\` / Commit \`${{ steps.version.outputs.short_sha }}\`
           - **默认网络**：LAN IP \`${{ inputs.lan_ip }}\`，默认关闭 LAN DHCPv4 与 IPv6 分发
           - **分区大小**：BOOT \`384 MB\` / RootFS \`${{ inputs.rootfs_size }} MB\`（Btrfs 可读写根分区，SD 卡直刷即用）
