@@ -1,0 +1,346 @@
+name: Build ImmortalWrt 25.12+ ARM64 (H28K / H68K / N1)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_board:
+        description: '选择要编译的机型（下拉选择全部或单个型号）'
+        required: true
+        default: 'h28k_h68k_s905d'
+        type: choice
+        options:
+          - h28k_h68k_s905d
+          - h28k
+          - h68k
+          - s905d
+      immortalwrt_version:
+        description: 'ImmortalWrt 版本号（填 auto 自动追踪 25.12 最新稳定版）'
+        required: true
+        default: 'auto'
+        type: string
+      openwrt_kernel:
+        description: 'Ophub 注入内核分支（如 6.12.y，会自动匹配各芯片最新稳定核）'
+        required: true
+        default: '6.12.y'
+        type: string
+      lan_ip:
+        description: '首次开机默认 LAN IP 地址（默认关闭 LAN DHCP 与 IPv6）'
+        required: true
+        default: '192.168.10.1'
+        type: string
+      root_password:
+        description: '默认 root 登录密码（留空则保持系统默认无密码）'
+        required: false
+        default: ''
+        type: string
+      rootfs_size:
+        description: 'RootFS 分区大小（单位 MB，推荐 1024 或 1536）'
+        required: true
+        default: '1024'
+        type: string
+      include_amule:
+        description: '集成 aMule 3.2.0 ARM64 静态无头版（含 Web API，首次开机默认关闭）'
+        required: false
+        default: false
+        type: boolean
+      include_netdata:
+        description: '集成 Netdata 实时全维度监控面板（额外占用约 60MB 内存）'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v7
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd curl jq wget unzip gawk file
+
+      - name: 解析 ImmortalWrt 25.12+ 最新稳定版
+        id: version
+        run: |
+          INPUT_VER="${{ inputs.immortalwrt_version || 'auto' }}"
+          if [ "$INPUT_VER" = "auto" ]; then
+            VER=$(curl -fsSL --retry 3 --retry-delay 2 https://downloads.immortalwrt.org/releases/ \
+              | grep -oE '25\.12\.[0-9]+' \
+              | sort -uV \
+              | tail -n 1)
+          else
+            VER="$INPUT_VER"
+          fi
+          if [ -z "$VER" ]; then
+            echo "无法解析 ImmortalWrt 25.12 版本号！"
+            exit 1
+          fi
+          echo "目标构建版本: $VER"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: 下载并校验官方 armsr/armv8 ImageBuilder
+        run: |
+          VER="${{ steps.version.outputs.ver }}"
+          BASE_URL="https://downloads.immortalwrt.org/releases/${VER}/targets/armsr/armv8"
+          IB_FILE="immortalwrt-imagebuilder-${VER}-armsr-armv8.Linux-x86_64.tar.zst"
+
+          curl -fSLO --retry 3 --retry-delay 2 "${BASE_URL}/${IB_FILE}"
+          curl -fSLO --retry 3 --retry-delay 2 "${BASE_URL}/sha256sums"
+          grep "${IB_FILE}" sha256sums | sha256sum -c -
+
+          mkdir -p imagebuilder
+          tar --zstd -xf "${IB_FILE}" -C imagebuilder --strip-components=1
+          rm -f "${IB_FILE}"
+
+      - name: 注入 ARM64 APK 源、离线内核与晶晨宝盒
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh_api() {
+            curl -fsSL --retry 3 --retry-delay 2 \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "$1"
+          }
+
+          # 独立复制一份 files_arm64 避免影响 x86 专用脚本
+          rm -rf files_arm64
+          cp -a files files_arm64
+          mkdir -p imagebuilder/keys imagebuilder/packages
+          mkdir -p files_arm64/etc/apk/keys files_arm64/etc/apk/repositories.d files_arm64/etc/openclash/core
+
+          # 1. Nikki 官方 25.12 ARM64 源与公钥
+          curl -fsSL --retry 3 --retry-delay 2 "https://nikkinikki.pages.dev/public-key.pem" -o imagebuilder/keys/nikki.pem
+          cp imagebuilder/keys/nikki.pem files_arm64/etc/apk/keys/nikki.pem
+          NIKKI_FEED="https://nikkinikki.pages.dev/openwrt-25.12/aarch64_generic/nikki/packages.adb"
+
+          # 2. PassWall & PassWall2 官方 25.12 ARM64 源与公钥
+          curl -fsSL --retry 3 --retry-delay 2 "https://downloads.sourceforge.net/project/openwrt-passwall-build/apk.pub" -o imagebuilder/keys/passwall.pem
+          cp imagebuilder/keys/passwall.pem files_arm64/etc/apk/keys/passwall.pem
+          PW_BASE="https://master.dl.sourceforge.net/project/openwrt-passwall-build/releases/packages-25.12/aarch64_generic"
+          PW_PKG_FEED="${PW_BASE}/passwall_packages/packages.adb"
+          PW_LUCI_FEED="${PW_BASE}/passwall_luci/packages.adb"
+          PW2_FEED="${PW_BASE}/passwall2/packages.adb"
+
+          {
+            echo "$NIKKI_FEED"
+            echo "$PW_PKG_FEED"
+            echo "$PW_LUCI_FEED"
+            echo "$PW2_FEED"
+          } >> imagebuilder/repositories
+
+          {
+            echo "$NIKKI_FEED"
+            echo "$PW_PKG_FEED"
+            echo "$PW_LUCI_FEED"
+            echo "$PW2_FEED"
+          } > files_arm64/etc/apk/repositories.d/customfeeds.list
+
+          # 3. OpenClash .apk + ARM64 Mihomo 内核 + Geo 库
+          OC_JSON=$(gh_api "https://api.github.com/repos/vernesong/OpenClash/releases/latest" || true)
+          OC_URL=$(echo "$OC_JSON" \
+            | jq -r '.assets[]? | select(.name | test("luci-app-openclash.*\\.apk$")) | .browser_download_url' \
+            | head -n 1)
+          if [ -n "$OC_URL" ]; then
+            echo "下载 OpenClash: $OC_URL"
+            curl -fSL --retry 3 --retry-delay 2 "$OC_URL" -o "imagebuilder/packages/$(basename "$OC_URL")"
+
+            MIHOMO_JSON=$(gh_api "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" || true)
+            MIHOMO_URL=$(echo "$MIHOMO_JSON" \
+              | jq -r '.assets[]? | select(.name | test("mihomo-linux-arm64-v.*\\.gz$")) | .browser_download_url' \
+              | head -n 1)
+            if [ -n "$MIHOMO_URL" ]; then
+              echo "预置 OpenClash ARM64 Meta 内核: $MIHOMO_URL"
+              curl -fSL --retry 3 --retry-delay 2 "$MIHOMO_URL" | gzip -dc > files_arm64/etc/openclash/core/clash_meta
+              chmod +x files_arm64/etc/openclash/core/clash_meta
+            fi
+
+            curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/country.mmdb" -o files_arm64/etc/openclash/Country.mmdb || true
+            curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat" -o files_arm64/etc/openclash/GeoIP.dat || true
+            curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat" -o files_arm64/etc/openclash/GeoSite.dat || true
+          fi
+
+          # 4. KuCat 3.x UCode 主题 .apk
+          KUCAT_JSON=$(gh_api "https://api.github.com/repos/sirpdboy/luci-theme-kucat/releases?per_page=15" || true)
+          KUCAT_URL=$(echo "$KUCAT_JSON" \
+            | jq -r '.[].assets[]? | select(.name | test("luci-theme-kucat.*\\.apk$")) | .browser_download_url' \
+            | head -n 1)
+          if [ -n "$KUCAT_URL" ]; then
+            echo "下载 KuCat 主题: $KUCAT_URL"
+            curl -fSL --retry 3 --retry-delay 2 "$KUCAT_URL" -o "imagebuilder/packages/$(basename "$KUCAT_URL")"
+          fi
+
+          # 5. PassWall & PassWall2 GitHub 最新 Release .apk（剥离 25.12+_ 前缀）
+          for repo_cfg in "openwrt-passwall:passwall" "openwrt-passwall2:passwall2"; do
+            REPO="${repo_cfg%%:*}"
+            PNAME="${repo_cfg##*:}"
+            GH_JSON=$(gh_api "https://api.github.com/repos/Openwrt-Passwall/${REPO}/releases/latest" || true)
+            GH_ASSETS=$(echo "$GH_JSON" \
+              | jq -r ".assets[]? | select(.name | test(\"^25\\\\.12\\\\+_luci-(app-${PNAME}|i18n-${PNAME}-zh-cn).*\\\\.apk$\")) | .browser_download_url")
+            if [ -z "$GH_ASSETS" ]; then
+              GH_ASSETS=$(echo "$GH_JSON" \
+                | jq -r ".assets[]? | select(.name | test(\"^luci-(app-${PNAME}|i18n-${PNAME}-zh-cn).*\\\\.apk$\")) | .browser_download_url")
+            fi
+            for url in $GH_ASSETS; do
+              FNAME=$(basename "$url" | sed -E 's/^25\.12(\+|%2B)_//')
+              echo "下载最新 ${PNAME}: $url -> $FNAME"
+              curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/${FNAME}"
+            done
+          done
+
+          # 6. 晶晨宝盒 luci-app-amlogic（支持 H28K / H68K / N1 写入 eMMC 与在线换核）
+          AML_JSON=$(gh_api "https://api.github.com/repos/ophub/luci-app-amlogic/releases/latest" || true)
+          AML_ASSETS=$(echo "$AML_JSON" \
+            | jq -r '.assets[]? | select(.name | test("^luci-(app-amlogic|i18n-amlogic-zh-cn).*\\.apk$")) | .browser_download_url')
+          for url in $AML_ASSETS; do
+            echo "下载晶晨宝盒: $url"
+            curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/$(basename "$url")"
+          done
+
+          # 7. 可选集成 aMule 3.2.0 ARM64 静态无头版
+          if [ "${{ inputs.include_amule }}" = "true" ]; then
+            chmod +x scripts/install-amule.sh
+            bash scripts/install-amule.sh arm64 files_arm64
+          fi
+
+      - name: 生成 ARM64 首次开机初始化脚本（保留原生网口映射 + 默认关闭 DHCP/IPv6）
+        run: |
+          LAN_IP="${{ inputs.lan_ip || '192.168.10.1' }}"
+          ROOT_PASS="${{ inputs.root_password || '' }}"
+          PASS_HASH=""
+          if [ -n "$ROOT_PASS" ]; then
+            PASS_HASH=$(openssl passwd -6 "$ROOT_PASS")
+          fi
+
+          mkdir -p files_arm64/etc/uci-defaults
+          cat << EOF > files_arm64/etc/uci-defaults/99-custom-init
+          #!/bin/sh
+          # ARM64 首次开机初始化：保留各机型原生网口/桥接映射，仅配置 IP 与关闭 DHCP/IPv6
+          uci set network.lan.ipaddr='${LAN_IP}'
+          uci commit network
+
+          uci set dhcp.lan.ignore='1'
+          uci set dhcp.lan.dhcpv4='disabled'
+          uci set dhcp.lan.ra='disabled'
+          uci set dhcp.lan.dhcpv6='disabled'
+          uci set dhcp.lan.ndp='disabled'
+          uci -q delete dhcp.lan.ra_flags
+          uci set dhcp.@dnsmasq[0].filter_aaaa='0'
+          uci set dhcp.@dnsmasq[0].rebind_protection='1'
+          uci commit dhcp
+
+          # 默认启用 Argon 主题与中文
+          uci set luci.main.lang='zh_cn'
+          uci set luci.main.mediaurlbase='/luci-static/argon'
+          uci commit luci
+
+          # 默认关闭翻墙插件（首次开机不抢占 DNS/网络）
+          for svc in homeproxy nikki passwall passwall2 openclash; do
+            [ -x "/etc/init.d/\$svc" ] && /etc/init.d/\$svc disable 2>/dev/null || true
+          done
+
+          if [ -n '${PASS_HASH}' ]; then
+            sed -i "s|^root:[^:]*:|root:${PASS_HASH}:|" /etc/shadow
+          fi
+          exit 0
+          EOF
+          chmod +x files_arm64/etc/uci-defaults/99-custom-init
+          [ -f files_arm64/usr/bin/upgrade-plugins ] && chmod +x files_arm64/usr/bin/upgrade-plugins
+
+          cat <<EOF > files_arm64/etc/custom-build-info
+          ARCH=aarch64_generic
+          TARGET_BOARD=${{ inputs.target_board }}
+          IMMORTALWRT_VERSION=${{ steps.version.outputs.ver }}
+          OPHUB_KERNEL=${{ inputs.openwrt_kernel }}
+          BUILD_DATE=${{ steps.version.outputs.build_date }}
+          REPO_COMMIT=${{ steps.version.outputs.short_sha }}
+          DEFAULT_LAN_IP=${LAN_IP}
+          ROOTFS_SIZE=${{ inputs.rootfs_size }}MB
+          INCLUDE_AMULE=${{ inputs.include_amule || 'false' }}
+          EOF
+
+      - name: 构建 ARM64 通用 RootFS (armsr/armv8)
+        run: |
+          PKGS=$(grep -vE '^\s*(#|$)' config/packages.txt | tr '\n' ' ')
+
+          # 补充 Ophub 打包与晶晨宝盒所需工具包
+          PKGS="$PKGS lsblk parted fdisk blkid e2fsprogs dosfstools btrfs-progs kmod-fs-exfat kmod-fs-ext4 kmod-fs-ntfs3 kmod-fs-vfat kmod-fs-btrfs kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-fullcone"
+
+          if ls imagebuilder/packages/luci-app-amlogic*.apk >/dev/null 2>&1; then
+            PKGS="$PKGS luci-app-amlogic"
+          fi
+          if ls imagebuilder/packages/luci-i18n-amlogic-zh-cn*.apk >/dev/null 2>&1; then
+            PKGS="$PKGS luci-i18n-amlogic-zh-cn"
+          fi
+          if ! ls imagebuilder/packages/luci-app-openclash*.apk >/dev/null 2>&1; then
+            PKGS=$(echo "$PKGS" | sed 's/luci-app-openclash//g')
+          fi
+          if ! ls imagebuilder/packages/luci-theme-kucat*.apk >/dev/null 2>&1; then
+            PKGS=$(echo "$PKGS" | sed 's/luci-theme-kucat//g')
+          fi
+          if [ "${{ inputs.include_netdata }}" = "true" ]; then
+            PKGS="$PKGS luci-app-netdata luci-i18n-netdata-zh-cn"
+          fi
+
+          cd imagebuilder
+          make image \
+            PROFILE="generic" \
+            PACKAGES="$PKGS" \
+            FILES="../files_arm64"
+
+          cd ..
+          mkdir -p arm64_rootfs
+          ROOTFS_FILE=$(ls imagebuilder/bin/targets/armsr/armv8/*rootfs.tar.gz | head -n 1)
+          cp "$ROOTFS_FILE" arm64_rootfs/openwrt-armsr-armv8-generic-rootfs.tar.gz
+          cp imagebuilder/bin/targets/armsr/armv8/*.manifest arm64_rootfs/manifest.txt
+          ls -lh arm64_rootfs/
+
+      - name: 使用 Ophub 注入硬件驱动与内核并封装固件
+        uses: ophub/amlogic-s9xxx-openwrt@main
+        with:
+          openwrt_path: arm64_rootfs/openwrt-armsr-armv8-generic-rootfs.tar.gz
+          openwrt_board: ${{ inputs.target_board }}
+          openwrt_kernel: ${{ inputs.openwrt_kernel }}
+          auto_kernel: true
+          openwrt_size: 384/${{ inputs.rootfs_size }}
+          openwrt_ip: ${{ inputs.lan_ip }}
+
+      - name: 整理 ARM64 固件产物与校验文件
+        run: |
+          mkdir -p release_assets
+          OUT_DIR="${PACKAGED_OUTPUTPATH:-openwrt/out}"
+          sudo chmod -R a+rX "$OUT_DIR"
+          cp "${OUT_DIR}"/*.img.gz release_assets/
+          cp arm64_rootfs/manifest.txt release_assets/manifest.txt
+
+          cd release_assets
+          sha256sum * > sha256sums.txt
+          ls -lh
+
+          cat <<EOF > /tmp/arm64_release_body.md
+          ### ARM64 固件信息（H28K / H68K / N1）
+          - **目标机型**：\`${{ inputs.target_board }}\`
+          - **基础版本**：ImmortalWrt \`${{ steps.version.outputs.ver }}\`（官方 \`armsr/armv8\` + Ophub 内核/DTB 封装）
+          - **内核系列**：\`${{ inputs.openwrt_kernel }}\`（自动追踪最新稳定版）
+          - **构建指纹**：\`${{ steps.version.outputs.build_date }}\` / Commit \`${{ steps.version.outputs.short_sha }}\`
+          - **默认网络**：LAN IP \`${{ inputs.lan_ip }}\`，默认关闭 LAN DHCPv4 与 IPv6 分发
+          - **分区大小**：BOOT \`384 MB\` / RootFS \`${{ inputs.rootfs_size }} MB\`（Btrfs 可读写根分区，SD 卡直刷即用）
+          - **核心插件**：五合一代理（ARM64 离线内核）、文件管理器、晶晨宝盒、Samba4、Aria2、qBittorrent、KuCat/Argon 主题
+          - **aMule 3.2.0 静态版**：\`${{ inputs.include_amule }}\`
+          EOF
+
+      - name: 发布至 GitHub Releases（独立归档，不覆盖 x86 latest）
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: "arm64-v${{ steps.version.outputs.ver }}-${{ steps.version.outputs.build_date }}"
+          name: "ImmortalWrt ${{ steps.version.outputs.ver }} ARM64 [${{ inputs.target_board }}] (${{ steps.version.outputs.build_date }})"
+          body_path: /tmp/arm64_release_body.md
+          make_latest: false
+          files: release_assets/*
