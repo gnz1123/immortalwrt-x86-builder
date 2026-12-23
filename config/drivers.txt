@@ -1,16 +1,10 @@
 # ================================
-# PVE / KVM / ESXi 虚拟机工具与驱动
-# （VirtIO 网卡/磁盘/内存气球已内置于 x86_64 内核，无需额外安装 kmod）
+# 虚拟机与物理机网卡驱动
 # ================================
 qemu-ga
 kmod-e1000
 kmod-e1000e
 kmod-vmxnet3
-
-# ================================
-# 主流物理机有线网卡 (Intel / Realtek / USB)
-# （r8101/r8125/r8126/r8168 与 rtl8152-vendor 已由 25.12 x86 默认包含）
-# ================================
 kmod-igc
 kmod-igb
 kmod-ixgbe
@@ -18,7 +12,7 @@ kmod-i40e
 kmod-usb-net-asix-ax88179
 
 # ================================
-# 存储控制器、USB 与文件系统
+# 存储控制器与文件系统驱动
 # ================================
 kmod-nvme
 kmod-ata-ahci
@@ -32,17 +26,20 @@ kmod-fs-btrfs
 kmod-fs-vfat
 
 # ================================
-# CPU 微码、传感器与硬件工具
+# CPU 微码、硬件监控与温度传感器驱动
 # ================================
 intel-microcode
 amd64-microcode
 lm-sensors
 autocore
+kmod-hwmon-coretemp
+kmod-hwmon-k10temp
+kmod-hwmon-drivetemp
 pciutils
 usbutils
 
 # ================================
-# 网络加速、IPv6 与透明代理内核模块
+# 网络协议栈、代理转发与内核加速模块
 # ================================
 kmod-tcp-bbr
 irqbalance
