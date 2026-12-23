@@ -33,7 +33,6 @@ amd64-microcode
 lm-sensors
 autocore
 kmod-hwmon-coretemp
-kmod-hwmon-k10temp
 kmod-hwmon-drivetemp
 pciutils
 usbutils
