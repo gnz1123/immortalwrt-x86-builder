@@ -62,7 +62,7 @@ jobs:
       - name: 安装构建依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y zstd curl jq wget unzip gawk file
+          sudo apt-get install -y zstd curl jq wget unzip gawk file qemu-utils
 
       - name: 解析 ImmortalWrt 25.12+ 最新稳定版与 Ophub 最新内核分支
         id: version
