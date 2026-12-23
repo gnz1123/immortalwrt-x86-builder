@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      include_amule:
+        description: '集成 aMule 3.2.0 静态无头版（含 Web API，首次开机默认关闭）'
+        required: false
+        default: false
+        type: boolean
       include_netdata:
         description: '集成 Netdata 实时全维度监控面板（额外占用约 60MB 内存）'
         required: false
@@ -101,19 +106,19 @@ jobs:
           mkdir -p imagebuilder/keys imagebuilder/packages
           mkdir -p files/etc/apk/keys files/etc/apk/repositories.d files/etc/openclash/core
 
-          # 1. Nikki 官方 25.12 APK 源与公钥（严格校验）
+          # 1. Nikki 官方 25.12 APK 源与公钥
           curl -fsSL --retry 3 --retry-delay 2 "https://nikkinikki.pages.dev/public-key.pem" -o imagebuilder/keys/nikki.pem
           if [ ! -s imagebuilder/keys/nikki.pem ] || ! grep -q "BEGIN PUBLIC KEY" imagebuilder/keys/nikki.pem; then
-            echo "::error::Nikki 官方公钥下载失败或内容异常，已中止构建以保障安全"
+            echo "::error::Nikki 官方公钥下载失败或内容异常，已中止构建"
             exit 1
           fi
           cp imagebuilder/keys/nikki.pem files/etc/apk/keys/nikki.pem
           NIKKI_FEED="https://nikkinikki.pages.dev/openwrt-25.12/x86_64/nikki/packages.adb"
 
-          # 2. PassWall & PassWall2 官方 25.12 APK 源与公钥（严格校验，提供内核与依赖）
+          # 2. PassWall & PassWall2 官方 25.12 APK 源与公钥
           curl -fsSL --retry 3 --retry-delay 2 "https://downloads.sourceforge.net/project/openwrt-passwall-build/apk.pub" -o imagebuilder/keys/passwall.pem
           if [ ! -s imagebuilder/keys/passwall.pem ] || ! grep -q "BEGIN PUBLIC KEY" imagebuilder/keys/passwall.pem; then
-            echo "::error::PassWall 官方公钥下载失败或内容异常，已中止构建以保障安全"
+            echo "::error::PassWall 官方公钥下载失败或内容异常，已中止构建"
             exit 1
           fi
           cp imagebuilder/keys/passwall.pem files/etc/apk/keys/passwall.pem
@@ -122,7 +127,6 @@ jobs:
           PW_LUCI_FEED="${PW_BASE}/passwall_luci/packages.adb"
           PW2_FEED="${PW_BASE}/passwall2/packages.adb"
 
-          # 写入 ImageBuilder 仓库配置
           REPO_FILE="imagebuilder/repositories"
           {
             echo "$NIKKI_FEED"
@@ -131,7 +135,6 @@ jobs:
             echo "$PW2_FEED"
           } >> "$REPO_FILE"
 
-          # 同步持久化到固件内，刷机后支持 apk update 在线校验并升级白名单插件
           {
             echo "$NIKKI_FEED"
             echo "$PW_PKG_FEED"
@@ -139,7 +142,7 @@ jobs:
             echo "$PW2_FEED"
           } > files/etc/apk/repositories.d/customfeeds.list
 
-          # 3. 从原作者 Release 拉取最新 OpenClash .apk 与离线内核/Geo 库
+          # 3. OpenClash .apk + MetaCubeX Mihomo 内核 + Geo 库
           OC_JSON=$(gh_api "https://api.github.com/repos/vernesong/OpenClash/releases/latest" || true)
           OC_URL=$(echo "$OC_JSON" \
             | jq -r '.assets[]? | select(.name | test("luci-app-openclash.*\\.apk$")) | .browser_download_url' \
@@ -148,7 +151,6 @@ jobs:
             echo "下载 OpenClash: $OC_URL"
             curl -fSL --retry 3 --retry-delay 2 "$OC_URL" -o "imagebuilder/packages/$(basename "$OC_URL")"
 
-            # 预置 MetaCubeX 官方 Mihomo 内核（amd64-compatible 兼顾老物理机与 PVE 默认 CPU）
             MIHOMO_JSON=$(gh_api "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest" || true)
             MIHOMO_URL=$(echo "$MIHOMO_JSON" \
               | jq -r '.assets[]? | select(.name | test("mihomo-linux-amd64-compatible-v.*\\.gz$")) | .browser_download_url' \
@@ -157,11 +159,8 @@ jobs:
               echo "预置 OpenClash Meta 内核: $MIHOMO_URL"
               curl -fSL --retry 3 --retry-delay 2 "$MIHOMO_URL" | gzip -dc > files/etc/openclash/core/clash_meta
               chmod +x files/etc/openclash/core/clash_meta
-            else
-              echo "::warning::未找到 Mihomo amd64-compatible 内核，将跳过预置"
             fi
 
-            # 预置 MetaCubeX 官方 Geo 数据库（供 OpenClash 离线启动使用）
             curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/country.mmdb" -o files/etc/openclash/Country.mmdb || true
             curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geoip.dat" -o files/etc/openclash/GeoIP.dat || true
             curl -fsSL --retry 3 --retry-delay 2 "https://github.com/MetaCubeX/meta-rules-dat/releases/latest/download/geosite.dat" -o files/etc/openclash/GeoSite.dat || true
@@ -169,7 +168,7 @@ jobs:
             echo "::warning::未找到 OpenClash .apk 资源，本次将跳过 OpenClash"
           fi
 
-          # 4. 遍历最近 15 个 Releases 拉取 KuCat 3.x UCode .apk 主题
+          # 4. KuCat 3.x UCode 主题 .apk
           KUCAT_JSON=$(gh_api "https://api.github.com/repos/sirpdboy/luci-theme-kucat/releases?per_page=15" || true)
           KUCAT_URL=$(echo "$KUCAT_JSON" \
             | jq -r '.[].assets[]? | select(.name | test("luci-theme-kucat.*\\.apk$")) | .browser_download_url' \
@@ -181,7 +180,7 @@ jobs:
             echo "::warning::未找到 KuCat .apk 资源，本次将跳过 KuCat 主题"
           fi
 
-          # 5. 从 PassWall 官方 GitHub Releases 直拉最新 25.12+ .apk（剥离 25.12+_ 前缀以匹配 apk 索引）
+          # 5. PassWall GitHub 最新 Release .apk（剥离 25.12+_ 前缀）
           PW_GH_JSON=$(gh_api "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall/releases/latest" || true)
           PW_GH_ASSETS=$(echo "$PW_GH_JSON" \
             | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall|i18n-passwall-zh-cn).*\\.apk$")) | .browser_download_url')
@@ -195,11 +194,9 @@ jobs:
               echo "下载最新 PassWall GitHub Release: $url -> $FNAME"
               curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/${FNAME}"
             done
-          else
-            echo "::warning::未找到 PassWall GitHub .apk，将回退使用 SourceForge 源版本"
           fi
 
-          # 6. 从 PassWall2 官方 GitHub Releases 直拉最新 25.12+ .apk（剥离 25.12+_ 前缀以匹配 apk 索引）
+          # 6. PassWall2 GitHub 最新 Release .apk（剥离 25.12+_ 前缀）
           PW2_GH_JSON=$(gh_api "https://api.github.com/repos/Openwrt-Passwall/openwrt-passwall2/releases/latest" || true)
           PW2_GH_ASSETS=$(echo "$PW2_GH_JSON" \
             | jq -r '.assets[]? | select(.name | test("^25\\.12\\+_luci-(app-passwall2|i18n-passwall2-zh-cn).*\\.apk$")) | .browser_download_url')
@@ -213,8 +210,12 @@ jobs:
               echo "下载最新 PassWall2 GitHub Release: $url -> $FNAME"
               curl -fSL --retry 3 --retry-delay 2 "$url" -o "imagebuilder/packages/${FNAME}"
             done
-          else
-            echo "::warning::未找到 PassWall2 GitHub .apk，将回退使用 SourceForge 源版本"
+          fi
+
+          # 7. 可选集成 aMule 3.2.0 x64 静态无头版
+          if [ "${{ inputs.include_amule }}" = "true" ]; then
+            chmod +x scripts/install-amule.sh
+            bash scripts/install-amule.sh x64 files
           fi
 
       - name: 渲染首次开机脚本并写入构建指纹
@@ -234,16 +235,16 @@ jobs:
             sed -i "s|__ROOT_PASS_HASH__||g" files/etc/uci-defaults/99-custom-init
           fi
 
-          # 写入构建指纹文件，方便登录路由器核对当前固件版本
           cat <<EOF > files/etc/custom-build-info
+          ARCH=x86_64
           IMMORTALWRT_VERSION=${{ steps.version.outputs.ver }}
           BUILD_DATE=${{ steps.version.outputs.build_date }}
           REPO_COMMIT=${{ steps.version.outputs.short_sha }}
           DEFAULT_LAN_IP=${LAN_IP}
           ROOTFS_PARTSIZE=${ROOTFS_SIZE}MB
+          INCLUDE_AMULE=${{ inputs.include_amule || 'false' }}
           EOF
 
-          # 确保脚本具备可执行权限（兼容 Windows 提交）
           chmod +x files/etc/uci-defaults/99-custom-init
           chmod +x files/usr/bin/upgrade-plugins
 
@@ -252,7 +253,6 @@ jobs:
           DRIVERS=$(grep -vE '^\s*(#|$)' config/drivers.txt | tr '\n' ' ')
           PKGS=$(grep -vE '^\s*(#|$)' config/packages.txt | tr '\n' ' ')
 
-          # 若未下载到 OpenClash 或 KuCat .apk 则从包列表移除防止中断
           if ! ls imagebuilder/packages/luci-app-openclash*.apk >/dev/null 2>&1; then
             PKGS=$(echo "$PKGS" | sed 's/luci-app-openclash//g')
           fi
@@ -260,7 +260,6 @@ jobs:
             PKGS=$(echo "$PKGS" | sed 's/luci-theme-kucat//g')
           fi
 
-          # 可选 Netdata
           if [ "${{ inputs.include_netdata }}" = "true" ]; then
             PKGS="$PKGS luci-app-netdata luci-i18n-netdata-zh-cn"
           fi
@@ -306,6 +305,7 @@ jobs:
           SHORT_SHA: ${{ steps.version.outputs.short_sha }}
           LAN_IP: ${{ inputs.lan_ip || '192.168.10.1' }}
           ROOTFS_SIZE: ${{ inputs.rootfs_partsize || '2048' }}
+          INC_AMULE: ${{ inputs.include_amule || 'false' }}
         run: |
           LATEST_JSON=$(curl -fsSL \
             -H "Authorization: Bearer ${GH_TOKEN}" \
@@ -350,7 +350,8 @@ jobs:
               'luci-app-passwall', 'luci-app-passwall2', 'luci-app-openclash',
               'sing-box', 'xray-core', 'chinadns-ng', 'haproxy',
               'luci-theme-argon', 'luci-theme-kucat',
-              'luci-app-diskman', 'luci-app-qbittorrent', 'luci-app-aria2',
+              'luci-app-filemanager', 'luci-app-diskman',
+              'luci-app-qbittorrent', 'luci-app-aria2',
               'luci-app-ddns', 'luci-proto-wireguard', 'luci-app-zerotier',
               'luci-app-frpc', 'luci-app-sqm', 'luci-app-natmap'
           ]
@@ -375,13 +376,13 @@ jobs:
               out.write(f"skip_release={'true' if skip_release else 'false'}\n")
 
           lines = [
-              "### 固件信息",
+              "### 固件信息（x86_64）",
               f"- **基础版本**：ImmortalWrt `{os.environ['TARGET_VER']}`（官方 `apk` 源与官方内核）",
               f"- **构建指纹**：`{os.environ['BUILD_DATE']}` / Commit `{os.environ['SHORT_SHA']}`（机内可查看 `/etc/custom-build-info`）",
-              f"- **默认 LAN 口**：`eth0`（首次开机默认 IP: `{os.environ['LAN_IP']}`，默认关闭 LAN DHCP 与 IPv6 分发，保留配置升级不覆盖）",
+              f"- **默认 LAN 口**：`eth0`（首次开机默认 IP: `{os.environ['LAN_IP']}`，默认关闭 LAN DHCP 与 IPv6 分发）",
               f"- **RootFS 分区**：`{os.environ['ROOTFS_SIZE']} MB`",
-              "- **离线核心预置**：已内置 `xray-core`、`sing-box`、`mihomo`、`clash_meta`、`chinadns-ng` 及 Geo 规则库，开机免联网即可启用代理",
-              "- **日常插件更新**：SSH / ttyd 执行 `upgrade-plugins` 可安全预览并更新白名单插件",
+              f"- **aMule 3.2.0 静态版**：`{os.environ['INC_AMULE']}`",
+              "- **离线核心预置**：已内置 `xray-core`、`sing-box`、`mihomo`、`clash_meta`、`chinadns-ng` 及 Geo 规则库",
               "",
               "### 镜像选择指南",
               "- `*-combined-efi.img.gz`：物理机 UEFI 启动 / 物理机与 PVE 保留配置 `sysupgrade` 升级",
@@ -393,8 +394,6 @@ jobs:
           prev_tag = os.environ.get('PREV_TAG', '')
           if not prev_pkgs:
               lines.append("### 软件包版本清单")
-              lines.append("首次构建或未找到上一版 `manifest.txt`，当前核心组件版本如下：")
-              lines.append("")
               lines.append("| 组件 | 当前版本 |")
               lines.append("| :--- | :--- |")
               for k in key_pkgs:
@@ -434,8 +433,6 @@ jobs:
 
           with open('/tmp/release_body.md', 'w', encoding='utf-8') as f:
               f.write('\n'.join(lines) + '\n')
-
-          print(f"has_changes={has_changes}, skip_release={skip_release}")
           EOF
 
       - name: 发布至 GitHub Releases
