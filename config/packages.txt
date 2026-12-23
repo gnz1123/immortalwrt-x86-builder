@@ -31,7 +31,7 @@ luci-proto-ipv6
 6in4
 
 # ================================
-# 系统全局概况监控、终端与文件管理器
+# 系统全局概况监控、温度卡片、终端与文件管理器
 # ================================
 luci-app-statistics
 luci-i18n-statistics-zh-cn
@@ -41,6 +41,7 @@ collectd-mod-memory
 collectd-mod-load
 collectd-mod-thermal
 collectd-mod-conntrack
+luci-app-temp-status
 luci-app-nlbwmon
 luci-i18n-nlbwmon-zh-cn
 luci-app-ttyd
